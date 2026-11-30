@@ -1,0 +1,17 @@
+﻿I've started generating the first reference sheet (`person-a`) to verify image generation and layout compliance before creating the remaining seven.
+`person-a` passed the layout check, so I've launched generation for the remaining seven sheets (`person-b` through `person-h`). Waiting for them to finish.
+Seven of the eight reference sheets (`person-a`, `person-b`, `person-d`, `person-e`, `person-f`, `person-g`, and `person-h`) look clean and follow the layout rules. `person-c` had horizontal guide lines and a right-facing side profile, so I've requested a single second attempt to fix it. Waiting for that result.
+Generated all 8 character reference sheets (`person-a` through `person-h`), saved as:
+
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_a_1796030425097.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_a_1796030425097.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_b_1796030483283.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_b_1796030483283.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_c_1796030488994.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_c_1796030488994.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_d_1796030488255.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_d_1796030488255.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_e_1796030493123.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_e_1796030493123.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_f_1796030493069.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_f_1796030493069.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_g_1796030494349.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_g_1796030494349.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e\person_h_1796030496629.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/bd5fcfd8-a9d5-4758-8d82-ec8d1c16574e/person_h_1796030496629.jpg)
+
+Notes:
+- All 8 images were generated, and `person-a`, `person-b`, `person-d`, `person-e`, `person-f`, `person-g`, and `person-h` conform to the three-view orthographic layout on a solid `#FF00FF` background with the middle profile facing left.
+- `person-c` (`person_c_1796030488994.jpg`) has layout issues in its initial generation (the middle side-profile faces right instead of left, and there are thin horizontal guide lines near the top and bottom). A second attempt to regenerate/fix `person-c` could not be completed because the image generation quota was exceeded (`HTTP 429 RESOURCE_EXHAUSTED`, quota resets after 4h45m57s).

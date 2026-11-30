@@ -416,8 +416,132 @@ Only the city's parked cars changed; the player's vehicle is untouched.
 - Checks: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low`: 32 to 41 fps (310k to 418k triangles, from 205k to 290k);
   the full world draws about 1.4k parked cars near the camera, about 960k triangles in a town street.
 
+## Round 13: people, police, passengers (2026-11-30)
+### People on the pavements
+- `src/city/crowd.ts` (who is where and what they do) and `src/city/crowd-geo.ts` (the figure and its pose on the GPU),
+  made in `city/index.ts` and given to the game as `world.crowd` (contract: `Crowd`, `CrowdEvent`).
+- **The figure**: about 1,300 triangles built in code, smooth lofted rings for the body and limbs, an ellipsoid head
+  with a nose and ears, shoes, hands. One instanced draw for everybody. Each person has a height, a build (shoulders or
+  hips), a top, trousers or a skirt or shorts, short or long sleeves, sometimes an open jacket over a shirt, skin, hair
+  (short or long, some grey) and shoes. Simple ambient occlusion is baked by rule (under the arms, between the legs,
+  under the chin). The pose comes from the CPU every frame as joint angles (hips, knees, shoulders, elbows, spread)
+  plus a whole-body pitch and roll, so the walk, the run, the side-step, the fall and getting up are the same numbers.
+  All instance data is one interleaved buffer (WebGPU allows only eight vertex buffers).
+- **Where they walk**: people are made out of sight or far off (90 m in view, 34 m out of it, 12 m on a fresh start
+  or after fast travel), weighted by how busy the place is (downtown most, parks and industry few, hardly any by
+  highways), up to 210 (110 in the light world), and dropped past 175 m. They walk the pavements 1.35 to 1.9 m in from
+  the kerb (clear of the lamp posts and traffic lights), and at each corner turn, cross the road ahead on its zebra,
+  cross their own road, or go back; a road that ends turns them round. Some stand about, alone (some on the phone) or
+  two talking.
+- **The player's vehicle**: someone it is about to run into usually runs sideways out of the way (about 28 % freeze); a
+  slow vehicle pushes people aside; above 2.2 m/s it knocks them flying (the hit is swept along the frame's travel, so
+  speed cannot skip it). They tumble, bounce off buildings, land and lie still; below about 43 km/h they get up after
+  a few seconds and run off. Everyone within 45 m runs away. A hit is a `CrowdEvent` (for the police, below) and a
+  thump; it never changes the vehicle's physics, so the crash tests stay repeatable. Nobody stays down for ever: the
+  fallen are cleared after 45 s or 120 m.
+- Checks: `scripts/perf.mjs low` with and without people (`?nocrowd`) is the same within run-to-run noise (town street
+  38.1 against 37.4 ms; +145k triangles, +0.5 ms CPU per frame); `scripts/crash.mjs` 20/20; WebGPU and WebGL2.
+
+### Realistic people (Gemini sheets)
+- `docs/people-brief.md` (log `docs/people-job.log`, sources `docs/img-src/people`): eight original, ordinary people,
+  one per image, front, side (facing left) and back, standing with the arms down, on magenta: a man in a rolled-sleeve
+  shirt, a woman in a knit sweater and jeans, an older man in a wool jacket, a woman in a red dress, a young man in a
+  hoodie, a woman in a blazer and pencil skirt, a man in a field jacket, a woman in a t-shirt and shorts.
+- `scripts/people.mjs` cuts the three views (dropping guide lines, mirroring a side view that faces the wrong way: the
+  toes point the way a person faces), drops the outline's magenta-tinged edge, spreads the body's colours outwards into
+  the empty space, and writes the atlas `public/tex/people.webp` (3072 x 2304, 384 x 768 a view) and
+  `src/city/people-looks.ts`. `--debug` draws the fitted body on each sheet (`shots/people-<id>.png`).
+
+### People fitted to their photos (round 14)
+The first version projected the sheets onto one generic figure, and they did not fit it: faces ran down long necks (the
+neck was found at the mouth on the long-haired looks), hair and shoulders landed on the wrong surfaces, hands were
+mittens of smeared colour, and arms showed on the body's sides. Now each look has its own body, built from its photos:
+- **The body is the photos' outline.** `people.mjs` slices each person every 5 mm up the body: at each height the
+  front and back views give how wide the body, each arm and each leg are, and the side view how deep. The body is lofted
+  through those slices (the column from the hips to the head top, one piece per arm and per leg, the skirt, the long hair
+  down the back), so every view, projected straight back onto it, lands where it belongs. Arms are the outermost thing
+  from the shoulder down; where a gap shows, their inner edge is measured, elsewhere it is a usual arm width (and the arm
+  takes a centimetre more of the body, so the body's edge is never painted with arm). Hands are found by their skin
+  (nearer the face's colour than the clothes beside them: khaki shorts are close to skin, but not that close), each
+  hand's fingertips on its own. In the side view: long hair is the head's hair colour from the back edge forwards (and a
+  ponytail hanging clear of the back), so the back is not a hump; a hand in front of the hip is bridged over; the arm's
+  depth comes from its skin (bare forearms, the hand), or the middle of the body at the armpit.
+- **Joints from the photos**: the shoulder a little under where the outline narrows, the hip above the measured crotch,
+  each at the arm's or leg's own middle. The elbow and knee bend each arm and leg as one piece (the slices round the
+  joint share the bend), so nothing seams there; a skirt follows the thighs (each half most of the way with its own), so
+  legs do not push through it, and a skirt look takes shorter steps.
+- **Where the side view shows the arm**, the body's side (and, by the hand, the thigh's) is painted from just in front of
+  or behind it instead (mirrored out past the arm, kept inside the body's depth, and from the front and back views
+  where there is no body beside the hand). The side photo's hand can hang lower than the front photo's (the views do not
+  quite agree); that is measured too.
+- **Faces** (after a close look showed them distorted): the head is sliced every centimetre, and its slices are denser
+  round the front. The side view's profile has its nose taken out (bridged from under it to its top), so the face's
+  front is the cheeks and eyes, not a ridge at the nose tip's depth right across it; the nose is put back as a narrow
+  ridge. The side view shows the face edge on, and painted on the side of the head it put a second pair of eyes where
+  the face is not: the front 4 or 5 cm of each slice of the head is painted from the front view, unless it is seen from
+  nearly side on. The jaw is only at the front: behind it the slices narrow smoothly to the neck (no ledge round the
+  back of the neck at the chin's height), and under the jaw the side view paints what faces down. What faces up or
+  down is painted from the front view in a slice's front half and the back view in its back half (before, the back
+  of a head could show eyes or lips). A ponytail hanging clear of the head, and long hair seen beside a neck, are the
+  hair part's (painted from the back view); with hair beside the neck the face and neck are only as wide as their skin.
+- **Each body's vertices are in the same order**, so one instanced mesh draws every look: the rest positions and normals
+  of the 16 bodies (eight looks, and each mirrored: built flipped, so its triangles still face outwards) sit in a float
+  texture the vertex shader reads by vertex and body. Mirrored people read their views flipped back.
+- About 2900 triangles a person (900 before). `scripts/perf.mjs low`: 47 fps in the town street (39 before, within the
+  usual range); the people texture is 0.36 MB. WebGL2 renders them the same.
+
+### Police
+- `src/city/police.ts` (the chase) and `src/city/police-geo.ts` (helicopter, boat, light bar), made in `city/index.ts`
+  and given to the game as `world.police` (contract: `Police`, `PoliceState`, `PoliceEvent`, `Mover`).
+- **Wanted**: knocking someone down is a crime, a star each, up to five; so is ramming a patrol car at speed (being
+  rammed by one is not). The units come in whatever matches the player's vehicle: patrol cars for the car and the bike
+  (2 to 6 by stars), patrol boats on the water (1 to 3), helicopters for the jet (1 to 3). Change vehicle in front of
+  them and the matching units are sent; the others drive off.
+- **The patrol cars** are our own saloon and SUV in an original police livery, taking turns: `scripts/cars.mjs` repaints
+  their photo views (white above, a navy band along the lower body edged with a reflective lime line, navy lower front
+  and rear, a black push bar), keeping the photo's light and shade and leaving the wheels and glass alone; they are car
+  types `police` and `police-suv` (parked cars never use them), with a flashing red and blue roof bar (with halos).
+  Gemini's police car sheets (`docs/car-brief-police.md`, two runs, four drafts in `docs/img-src/cars/rejected`, not
+  committed) all came out as a well-known real police cruiser, so none is used. They drive the street grid: at every junction the way out that ends nearest their goal, slowing for
+  turns (walking pace for a turn back); within 55 m and with nothing solid between, they leave the lanes and come
+  straight at the player, cutting in ahead. They are movers in the crash module: the player knocks them about and
+  they push back, so they can box the player in. **The helicopter** (built in code: navy and white, spinning rotors,
+  flashing lamps) holds over the player above the roofs, or sits on a jet's tail. **The boats** steer round the shore
+  and ease up alongside.
+- **Busted**: held still (under 3.2 m/s) within 7.5 m of a patrol car for 1.6 s, within 11 m of a boat, wrecked
+  within 35 m of either, or a helicopter within 75 m of the jet for 5 s. A fine of $50 + $75 a star, never more than half
+  the cash in hand (at least $25), the BUSTED card, three seconds without controls, then back on a road near by.
+- **Escape**: units see the player within 125 m (cars), 170 m (boats) or 300 m (helicopters). Out of everyone's sight
+  they go to where the player was last seen, then search round it; reinforcements come only while someone sees the
+  player. 8 s plus 3 s a star out of sight and they give up ("You lost them"); that clock only starts once a unit has
+  seen the player (or 45 s after the crime). No fast travel while wanted. Patrol cars ease off as they close on the
+  player from behind, so contact is a nudge; knocking a patrol car is a crime only when the player drove into it.
+- **Tuning by play** (`scripts/chase.mjs`: a getaway driver runs the street grid at a set speed, braking for turns, for
+  up to 120 s; 3 runs each): at 15 m/s the police stay on the bumper (no escape); at 30 m/s 2 of 3 escape (31 to 64 s);
+  at 45 m/s 3 of 3 (17 to 65 s); at three stars and 45 m/s 2 of 3 (36 to 100 s). What it found and fixed: the escape
+  clock ran before any unit had arrived (every chase "escaped" at 11 s); patrol cars only tailed; a patrol car running
+  into the player raised the stars; patrol cars caught up at full speed (rams at 10 to 16 m/s).
+- **The screen**: the stars under the cash (flashing while unseen; under the map buttons on a phone), a Busting bar,
+  red and blue dots on the minimap (held on the rim when further), a synthesised siren (a wail) as loud as the nearest
+  unit is near, the BUSTED card with the fine.
+- Checks (headless, `seed=424242`): a car chase from 190 m to a bust in about 10 s; a helicopter chase of a jet to a
+  bust; a boat chase to a bust; an escape (out of sight for 16 s at two stars); the phone layout.
+  `scripts/crash.mjs` now runs without people (`?nocrowd`): they are made at random, and a knocked-down passer-by
+  brings the police, so two runs of the same crash would differ. 20/20.
+
+### Passengers: taxi jobs
+- A new mission kind, `taxi` (contract `MissionKind`), offered in town and in the street grid, and always at least one
+  on offer. A cab dispatcher gives the job; the fare waits a few blocks away (a real person from the crowd, on the
+  kerb, waving: `Crowd.hail`). Stop beside them: they walk over, and the stop only counts once they are at the car
+  (`approach`, `board`). Then drive them to another district by road (0.6 to 2.5 km), car only, and stop: they get
+  out and walk off to the pavement (`alight`). Pay is the fare plus a comfort bonus (the round-6 passenger meter:
+  knocks and air time shake them), three stars by time, the passenger's lines on the radio ("Taxi! Over here!").
+  Knock your own fare down and the job is over; abandon it and they go back to being a passer-by.
+- Checks: a whole job in headless Chrome (offer, hail, walk over, board, three checkpoints, drop-off, alight, result:
+  "Priya got to Morford Heights, all smiles, with 2:13 to spare", $200).
+
 ## Known weak spots
-- City (round 9): no traffic or people yet; no overpasses or bridges (the ground is one height function), so highways
+- City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); no overpasses or bridges (the ground is one height function), so highways
   cross streets at junctions. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round
   crowns. There is no GPS route: in the grid you steer by the beacon and the minimap. After a long fast travel the
   far blocks take a few seconds to fill in. Nobody has driven it by hand or looked at it on the phone. The notes below
@@ -441,8 +565,9 @@ Only the city's parked cars changed; the player's vehicle is untouched.
 
 ## Query flags
 `?seed=123` · `?low` light world · `?full` full world even on integrated graphics · `?q=0..4` fix the quality step ·
-`?webgl` · `?go` skip the title · `?gpu` GPU timing for `scripts/perf-ab.mjs` · `?world=wild` the old country instead of the city.
+`?webgl` · `?go` skip the title · `?nocrowd` no people · `?gpu` GPU timing for `scripts/perf-ab.mjs` · `?world=wild` the old country instead of the city.
 `world-test.html` (free camera) shows whichever world is picked; `?ts` there enables GPU timing (`__m.gpuTime`).
 Scripts: `scripts/shot.mjs` (headless screenshots), `scripts/perf.mjs` (frame times in a visible window),
 `scripts/perf-ab2.mjs` (what each part costs), `scripts/perf-world.mjs` (frame and GPU times where the surroundings are
-heaviest), `scripts/img.mjs` (art to WebP), `scripts/crash.mjs` (crash checks).
+heaviest), `scripts/img.mjs` (art to WebP), `scripts/crash.mjs` (crash checks), `scripts/chase.mjs` (police chases
+played by a getaway driver), `scripts/people.mjs` (pedestrian looks from the Gemini sheets).

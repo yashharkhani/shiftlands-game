@@ -6,6 +6,7 @@
 //   facade.ts    the one box material every building and sign is drawn with
 //   props-geo.ts street trees and parked cars
 //   stream.ts    which blocks are drawn round the vehicle, in four instanced pools
+//   crowd.ts     people on the pavements (crowd-geo.ts: the figure and its pose on the GPU)
 // The wild world (src/world) is still there: ?world=wild.
 import * as THREE from 'three/webgpu';
 import type { World, WorldOptions, Biome, Place, PlaceKind, Collider } from '../core/contract';
@@ -16,6 +17,8 @@ import { createCityGround } from './ground';
 import { createStream } from './stream';
 import { createGlowLayer } from '../world/light-glow';
 import { createMood } from './mood';
+import { createCrowd } from './crowd';
+import { createPolice } from './police';
 
 const BUDGET = { stream: 0.4, backlog: 1.5, catchUp: 2.0 };
 
@@ -95,6 +98,24 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     return t;
   }
 
+  // people: something solid at a point below a height (what a person knocked flying bounces off)
+  const solidAt = (x: number, z: number, y: number) => {
+    let hit = false;
+    blocks.each(x, z, 1, d => {
+      if (hit || d.top < y) return;
+      const f = d.col;
+      for (let k = 0; k < d.nCol && !hit; k++) {
+        const o = k * LF, hx = f[o + 2];
+        if (f[o + 4] < y) continue;
+        hit = hx >= 0 ? Math.abs(f[o] - x) < hx && Math.abs(f[o + 1] - z) < f[o + 3] : (f[o] - x) ** 2 + (f[o + 1] - z) ** 2 < f[o + 3] ** 2;
+      }
+    });
+    return hit;
+  };
+  // (?nocrowd: without people, to measure what they cost)
+  const crowd = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nocrowd') ? undefined : createCrowd(group, L, { low, solid: solidAt });
+  const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r) });
+
   let time = 0, warmed = false;
   const stats = { skip: 0, frames: 0, props: 0, places: 0, sites: 0, all: 0, maxProps: 0, maxPlaces: 0, maxSites: 0 };
   const world: World = {
@@ -121,6 +142,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     },
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
+    crowd, police,
   };
   void time;
   Object.defineProperty(world, 'stats', { value: stats, enumerable: false });

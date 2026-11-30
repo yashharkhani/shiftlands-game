@@ -40,6 +40,7 @@ export function createAudio(): Audio {
     event(e: GameEvent) { if (running && enabled && eng) eng.event(e); },
     ui(kind) { if (running && enabled && eng) eng.ui(kind); },
     hit(k: number, wreck: boolean) { if (running && enabled && eng) eng.crash(k, wreck); },
+    siren(g: number) { if (running && enabled && eng) eng.siren(g); },
     /** for tests: is a context there, and is it running */
     get state() { return { state: ctx ? ctx.state : 'none', time: ctx ? ctx.currentTime : 0, running, enabled }; },
   } as Audio;

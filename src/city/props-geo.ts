@@ -157,10 +157,13 @@ function carMesh(t: CarType) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
   return { g, part, idx };
 }
-let carData: THREE.DataTexture | null = null;
-/** all parked-car types in one instanced geometry: the layout, with a vertex id to read each type's shape by */
+let carData: THREE.DataTexture | null = null, carBase: { meshes: ReturnType<typeof carMesh>[]; n: number } | null = null;
+/** all parked-car types in one instanced geometry: the layout, with a vertex id to read each type's shape by (a new
+ *  geometry each call, for another pool such as the police's; the shapes are made once) */
 export function carGeometry() {
+  if (carBase) return layoutGeometry(carBase.meshes, carBase.n);
   const meshes = CAR_TYPES.map(carMesh), n = meshes[0].g.attributes.position.count;
+  carBase = { meshes, n };
   // every type's positions and normals: row 2t positions, 2t + 1 normals
   const data = new Float32Array(n * CAR_TYPES.length * 2 * 4);
   meshes.forEach((m, t) => {
@@ -173,6 +176,9 @@ export function carGeometry() {
   });
   carData = new THREE.DataTexture(data, n, CAR_TYPES.length * 2, THREE.RGBAFormat, THREE.FloatType);
   carData.magFilter = carData.minFilter = THREE.NearestFilter; carData.needsUpdate = true;
+  return layoutGeometry(meshes, n);
+}
+function layoutGeometry(meshes: ReturnType<typeof carMesh>[], n: number) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', meshes[0].g.attributes.position); g.setAttribute('normal', meshes[0].g.attributes.normal);
   g.setAttribute('part', new THREE.Float32BufferAttribute(meshes[0].part, 1));
@@ -183,12 +189,12 @@ export function carGeometry() {
 export function carMaterial() {
   if (!carData) carGeometry();
   const P = attribute('cP', 'vec4') as any, M = attribute('cM', 'vec4') as any;
-  const vL = varyingProperty('vec3', 'cL'), vN = varyingProperty('vec3', 'cNl'), vW = varyingProperty('vec3', 'cNw'), vPt = varyingProperty('float', 'cPt'), vT = varyingProperty('vec3', 'cT'), vK = varyingProperty('float', 'cK');
+  const vL = varyingProperty('vec3', 'cL'), vN = varyingProperty('vec3', 'cNl'), vW = varyingProperty('vec3', 'cNw'), vPt = varyingProperty('float', 'cPt'), vT = varyingProperty('vec3', 'cT'), vK = varyingProperty('float', 'cK'), vLv = varyingProperty('float', 'cLv');
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.35, metalness: 0.3 });
   m.positionNode = Fn(() => {
     const k = M.y.toInt(), id = (attribute('vid', 'float') as any).toInt();
     const lp = (textureLoad(carData!, ivec2(id, k.mul(2))) as any).xyz, ln = (textureLoad(carData!, ivec2(id, k.mul(2).add(1))) as any).xyz;
-    vL.assign(lp); vN.assign(ln); vW.assign(turn(P, ln)); vPt.assign(attribute('part', 'float')); vK.assign(M.y);
+    vL.assign(lp); vN.assign(ln); vW.assign(turn(P, ln)); vPt.assign(attribute('part', 'float')); vK.assign(M.y); vLv.assign(M.z);
     vT.assign(pow(decode(M.x), vec3(2.2, 2.2, 2.2))); // the palette is sRGB; the textures are linear
     return placeAt(P, lp);
   })();
@@ -211,6 +217,9 @@ export function carMaterial() {
   const mx = max(max(ph.x, ph.y), ph.z), mn = min(min(ph.x, ph.y), ph.z), sat = mx.sub(mn).div(mx.max(1e-3)), l = dot(ph, vec3(0.299, 0.587, 0.114));
   const paint = smoothstep(float(0.2), float(0.08), sat).mul(smoothstep(float(0.1), float(0.22), l)).mul(d2.z);
   let c: any = mix(ph, vT.mul(l.div(pow(d2.y, float(2.2)))).min(1.2), paint);
+  // (cM.z = 1) a painted police livery: navy below the waist, white above, on the paint only
+  const waist = smoothstep(float(0.5), float(0.47), p.y.div(d1.y)).mul(paint).mul(vLv);
+  c = mix(c, vec3(0.012, 0.022, 0.06).mul(l.div(pow(d2.y, float(2.2))).mul(3)).min(0.08), waist);
   c = select(vPt.greaterThan(0.5).and(vPt.lessThan(1.5)), vec3(0.015, 0.015, 0.017), c);   // underside
   c = select(vPt.greaterThan(1.5).and(vPt.lessThan(2.5)), vec3(0.03, 0.03, 0.032), c);    // tyre tread
   m.colorNode = c;

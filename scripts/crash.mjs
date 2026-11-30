@@ -9,7 +9,8 @@ const b = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrom
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 p.on('pageerror', e => { errors.push(String(e)); console.log('[pageerror]', String(e.stack || e).slice(0, 600)); });
-await p.goto(`http://localhost:${process.env.PORT || 5230}/index.html?seed=${arg('seed', 777)}&go&q=4`);
+// no people (?nocrowd): they are made at random, and someone knocked down brings the police, so two runs would differ
+await p.goto(`http://localhost:${process.env.PORT || 5230}/index.html?seed=${arg('seed', 777)}&go&q=4&nocrowd`);
 await p.waitForFunction(() => window.__m && window.__m.ready, null, { timeout: 180000 });
 await p.evaluate(() => { localStorage.clear(); window.__m.set({ play: true, hold: true, step: 30 }); });
 

@@ -1,0 +1,2 @@
+﻿I have started generating the `car-police` reference sheet image and will inspect the output once it finishes.
+NO_IMAGE_GEN: Image generation failed because the `generate_image` tool returned an image generation quota/capacity exhaustion error (`RESOURCE_EXHAUSTED`, HTTP 429: "You have exhausted your capacity on this model. Your quota will reset after 34m34s."). No image file was created.

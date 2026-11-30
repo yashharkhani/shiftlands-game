@@ -159,7 +159,7 @@ export class Minimap {
     if (css === this.css && dpr === this.dpr && this.cv.width === px) return;
     this.css = css; this.dpr = dpr; this.cv.width = this.cv.height = px;
   }
-  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean) {
+  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean, police?: ReadonlyArray<{ x: number; z: number; kind: string }>) {
     const ctx = this.ctx, S = this.css, R = S / 2, dpr = this.dpr, q = this.q;
     // zoom out with speed, further in the air
     const target = 2.6 + Math.min(Math.abs(p.speed), 90) * 0.045 + (p.alt > 12 ? Math.min(p.alt, 300) * 0.012 + 1 : 0);
@@ -186,6 +186,14 @@ export class Minimap {
       proj(mm.m.x, mm.m.z); let x = q[0], y = q[1]; const d = Math.hypot(x, y); let pinned = false;
       if (d > R - 9) { if (!top) continue; const lim = R - 9; x *= lim / d; y *= lim / d; pinned = true; }
       drawMarker(ctx, mm, R + x, R + y, S < 170 ? 7 : 8.5, pulse, pinned);
+    }
+    // the police in the chase: dots that flash red and blue, held on the rim when further off
+    if (police) for (let i = 0; i < police.length; i++) {
+      const u = police[i]; proj(u.x, u.z); let x = q[0], y = q[1]; const d = Math.hypot(x, y), lim = R - 7;
+      if (d > lim) { x *= lim / d; y *= lim / d; }
+      const red = reduced ? i % 2 === 0 : ((this.t * 4 + i) | 0) % 2 === 0;
+      ctx.beginPath(); ctx.arc(R + x, R + y, u.kind === 'heli' ? 5.5 : 4.5, 0, 6.2832); ctx.fillStyle = red ? '#ff3b30' : '#3b6bff'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,246,234,.9)'; ctx.stroke();
     }
     drawArrow(ctx, R, R, 0, S < 170 ? 8 : 10);
     ctx.restore();

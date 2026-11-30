@@ -172,6 +172,20 @@ export class AudioEngine {
     this.rbO2.connect(this.rbG2).connect(this.worldBus);
   }
 
+  // the police siren: a wail (a slow sweep up and down), made the first time the police come
+  private sirenG: GainNode | null = null;
+  siren(g: number) {
+    if (!this.sirenG) {
+      if (g <= 0.001) return;
+      const ctx = this.ctx, o1 = osc(ctx, 'sawtooth', 1000), o2 = osc(ctx, 'triangle', 1000);
+      const lp = bq(ctx, 'lowpass', 2600, 0.7), bp = bq(ctx, 'peaking', 1300, 1.2); bp.gain.value = 6;
+      const lfo = osc(ctx, 'sine', 0.27), sweep = gn(ctx, 380); lfo.connect(sweep); sweep.connect(o1.frequency); sweep.connect(o2.frequency);
+      const mix1 = gn(ctx, 0.35); o1.connect(mix1).connect(lp); o2.connect(lp);
+      this.sirenG = gn(ctx, 0); lp.connect(bp).connect(this.sirenG).connect(this.worldBus);
+    }
+    this.sirenG.gain.setTargetAtTime(this.enabled ? Math.min(1, g) ** 2 * 0.2 : 0, this.ctx.currentTime, 0.12);
+  }
+
   /** debug: [gear, fundamental Hz] of the piston voice for a form */
   dbg(f: 'car' | 'bike'): [number, number] { const v = f === 'car' ? this.car : this.bike; return [v.gear, v.freq()]; }
   setEnabled(on: boolean) {

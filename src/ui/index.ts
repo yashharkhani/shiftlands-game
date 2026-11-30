@@ -343,7 +343,10 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     <div class="meta"><div><span>Vehicle</span><b class="mf"></b></div><div><span>Length</span><b class="ml"></b></div><div><span>Reward</span><b class="mr"></b></div><div><span>Clock</span><b class="mt"></b></div></div>
     <button class="go" id="o-start"></button></div>
   <div class="hud" id="h-radio" aria-live="polite"></div>
-  <div class="hud" id="h-stats"><div class="num cash"></div><div class="lv"><span class="lbl lvt"></span><div class="bar"><i></i></div></div><div class="fps lbl"></div></div>
+  <div class="hud" id="h-stats"><div class="num cash"></div><div class="lv"><span class="lbl lvt"></span><div class="bar"><i></i></div></div>
+    <div class="wanted" style="display:none"><div class="stars">${'<svg viewBox="0 0 24 24"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z"/></svg>'.repeat(5)}</div>
+      <div class="bust"><span class="lbl">Busting</span><div class="bb"><i></i></div></div></div><div class="fps lbl"></div></div>
+  <div id="h-busted" class="hud" aria-live="assertive"><b>Busted</b><span class="lbl"></span></div>
   <div class="hud" id="h-speed"><div><span class="num v">0</span><span class="u">km/h</span></div><div class="f"><span class="fi"></span><b class="fn"></b><span class="fb"></span></div><div class="fk" role="group" aria-label="Vehicle form"></div></div>
   <div class="hud" id="h-map"><canvas aria-label="Minimap"></canvas></div><div class="hud" id="h-place"></div>
   <div id="h-center" class="hud"><div id="h-toasts" aria-live="polite"></div></div>
@@ -354,6 +357,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   <div class="tc" id="t-btns"><button class="tb" id="t-gas">Gas</button><button class="tb" id="t-brk">Brake</button><button class="tb" id="t-bst">Boost</button></div>
   <div class="tmenu"><button id="t-map" aria-label="Map">${svg('map')}</button><button id="t-pause" aria-label="Pause">${svg('pause')}</button></div>`;
   const P = (s: string) => $(play, s);
+  const hWanted = P('#h-stats .wanted'), hStars = Array.from(P('#h-stats .stars').children) as El[], hBust = P('#h-stats .bust'), hBustBar = P('#h-stats .bb i'), hBusted = P('#h-busted');
   const hMission = P('#h-mission'), hOffer = P('#h-offer'), hStats = P('#h-stats'), hWrong = P('#h-wrong'), hResult = P('#h-result'), hTip = P('#h-tip'), hToasts = P('#h-toasts');
   const speedEl = P('#h-speed .v'), unitEl = P('#h-speed .u'), fk = P('#h-speed .fk'), placeEl = P('#h-place');
   const fkBtns = FORMS.map(f => { const b = hh('button', '', `${svg(f)}<span>${FORM_KEY[f]}</span>`) as HTMLButtonElement; b.setAttribute('aria-label', `${FORM_NAMES[f]} (${FORM_KEY[f]})`); b.onclick = () => actions.setForm(f); fk.append(b); return b; });
@@ -409,6 +413,17 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     const w = Math.round(frac * 1000); if (w !== shownProg) { shownProg = w; lvBar.style.width = w / 10 + '%'; }
   }
   store.onChange(() => refreshStats(true)); refreshStats();
+
+  // ---- the police
+  let bustTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  world.police?.on(e => {
+    if (e.type === 'wanted' && e.stars === 1) toast('bolt', 'Wanted', 'The police are on their way. Get out of sight.', 'wnt', 4200);
+    else if (e.type === 'escaped') toast('check', 'You lost them', 'The police have given up', '', 3600);
+    else if (e.type === 'busted') {
+      $(hBusted, '.lbl').textContent = e.fine > 0 ? `Fine ${money(e.fine)}` : 'No cash to fine';
+      hBusted.classList.add('on'); if (bustTimer) clearTimeout(bustTimer); bustTimer = setTimeout(() => { hBusted.classList.remove('on'); bustTimer = 0; }, 3000);
+    }
+  });
 
   // ---- toasts
   function toast(icon: string, a: string, s = '', cls = '', life = 3400) {
@@ -540,10 +555,17 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     const want = a ? missions.wantedForm() : null;
     const wrong = !!want && want !== p.form && !p.busy;
     setShown(hWrong, wrong, 'flex'); if (wrong) { const k = `${want}|${FORM_KEY[want!]}`; if ((hWrong as El & { _k?: string })._k !== k) { (hWrong as El & { _k?: string })._k = k; hWrong.innerHTML = `${svg(want!)}<span>Wrong vehicle: switch to ${want!.toUpperCase()} (${FORM_KEY[want!]})</span>`; } }
+    // wanted: the stars (flashing while the police cannot see the player) and how near they are to a bust
+    const ps = world.police?.state, stars = ps ? ps.stars : 0;
+    setShown(hWanted, stars > 0);
+    if (ps && stars > 0) {
+      hStars.forEach((s, i) => setCls(s, 'on', i < stars)); setCls(hWanted, 'lost', !ps.seen);
+      setShown(hBust, ps.catching > 0.02); const w = Math.round(ps.catching * 100), ba = hBustBar as El & { _w?: number }; if (ba._w !== w) { ba._w = w; hBustBar.style.width = w + '%'; }
+    }
     // maps
     mkT += dt; if (mkT > 0.25) { mkT = 0; refreshMarkers(); }
     plT += dt; if (plT > 0.5) { plT = 0; refreshPlace(p); }
-    mini.draw(dt, p, mk, reduced);
+    mini.draw(dt, p, mk, reduced, stars > 0 ? ps!.units : undefined);
     ob.tick(p);
   }
 
@@ -647,7 +669,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
         k.textContent = m.found ? (PLACE_NAMES[kind] ?? 'Place') : 'Unexplored'; t.textContent = m.found ? (m.m.label ?? 'Place') : 'Unknown place';
         brief.textContent = m.found ? 'You have been here.' : 'Drive close to discover it. It pays cash and XP.';
         if (m.found && (kind === 'town' || kind === 'dock' || kind === 'airstrip')) {
-          const b = h('button', 'hot') as HTMLButtonElement; b.innerHTML = svg('locate') + 'Travel here'; b.onclick = () => { actions.travel(m.m.x, m.m.z); actions.pause(false); ui.show('play'); }; row.append(b); setTimeout(() => b.focus({ preventScroll: true }), 0);
+          const b = h('button', 'hot') as HTMLButtonElement; b.innerHTML = svg('locate') + 'Travel here'; b.onclick = () => { const wanted = !!world.police?.state.stars; if (!wanted) actions.travel(m.m.x, m.m.z); actions.pause(false); ui.show('play'); if (wanted) toast('bolt', 'Not while wanted', 'Lose the police first', 'wnt', 3200); }; row.append(b); setTimeout(() => b.focus({ preventScroll: true }), 0);
         } else row.append(h('span', 'lbl', `${distText(Math.hypot(m.m.x - lastP.x, m.m.z - lastP.z))} away`));
       } else { ic.innerHTML = svg('race'); k.textContent = 'Objective'; t.textContent = m.m.label ?? 'Checkpoint'; brief.textContent = ''; }
       appear(card, 10, 0);

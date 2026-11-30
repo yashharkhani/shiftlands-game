@@ -30,6 +30,7 @@ export const ICON: Record<string, string> = {
   gear: `${o(12, 12, 3.2)}M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1`,
   bolt: 'M13.5 2L5 13.5h6l-1 8.5 9-12h-6.2z',
   book: 'M4 4.5h6a2.5 2.5 0 0 1 2 1v14a2.5 2.5 0 0 0-2-1H4zM20 4.5h-6a2.5 2.5 0 0 0-2 1v14a2.5 2.5 0 0 1 2-1h6z',
+  taxi: 'M2.5 17v-4.5l2.6-1.2 2.2-3.8h9.4l2.2 3.8 2.6 1.2V17h-2M8 17h8M5.5 17H4M9.5 7.5V5h5v2.5M7 14.5h2M15 14.5h2',
   rescue: `${o(12, 12, 8.5)}${o(12, 12, 3.8)}M6 6l3.3 3.3M18 6l-3.3 3.3M6 18l3.3-3.3M18 18l-3.3-3.3`,
   survey: `M3.5 8h4l1.5-2.5h6L16.5 8h4v11h-17z${o(12, 13.2, 3.6)}`,
 };
@@ -39,5 +40,5 @@ export function svg(name: string, cls = ''): string {
 }
 const cache: Record<string, Path2D> = {};
 export function path2d(name: string): Path2D { return cache[name] ??= new Path2D(ICON[name] ?? ICON.landmark); }
-export const MISSION_NAMES: Record<string, string> = { delivery: 'Delivery', race: 'Race', 'time-trial': 'Time trial', 'air-rings': 'Air rings', 'boat-slalom': 'Slalom', explore: 'Explore', stunt: 'Stunts', multi: 'Multi-form', rescue: 'Rescue', survey: 'Survey' };
+export const MISSION_NAMES: Record<string, string> = { delivery: 'Delivery', race: 'Race', 'time-trial': 'Time trial', 'air-rings': 'Air rings', 'boat-slalom': 'Slalom', explore: 'Explore', stunt: 'Stunts', multi: 'Multi-form', rescue: 'Rescue', survey: 'Survey', taxi: 'Taxi' };
 export const FORM_NAMES: Record<string, string> = { car: 'Car', bike: 'Bike', boat: 'Boat', jet: 'Jet', any: 'Any vehicle' };

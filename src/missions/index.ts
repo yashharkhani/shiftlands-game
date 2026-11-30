@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import type { ActiveMission, CargoKind, Contact, Form, GameEvent, Journal, Marker, Mission, MissionKind, MissionStory, Missions, Place, PlaceKind, PlayerState, RadioLine, Store, World } from '../core/contract';
 import type { StoreImpl } from './store';
-import { cargoFor, contactFor, fill, memoryLine, paxLine, peopleAt, pickH, pitchFor, radioLine, reputationLine, shortName, strandedFor, trustLabel } from './people';
+import { cargoFor, contactFor, fareFor, fill, memoryLine, paxLine, peopleAt, pickH, pitchFor, radioLine, reputationLine, shortName, strandedFor, trustLabel } from './people';
 import type { CargoDef, Ctx, Moment, Person, PMoment } from './people';
 import { chainAt, chainDef, storyOf } from './story';
 import type { Alt, ChainDef } from './story';
@@ -17,7 +17,7 @@ const SLACK = [2.6, 2.0, 1.6, 1.35, 1.18];            // time limit = par * slac
 const ROAD_FORMS: Form[] = ['car', 'bike'];
 const COLORS: Record<MissionKind, number> = {
   delivery: 0xffb02e, race: 0xff4d6d, 'time-trial': 0xc77dff, 'air-rings': 0x4dd2ff,
-  'boat-slalom': 0x2ee6a6, explore: 0x9be15d, stunt: 0xff6ad5, multi: 0xf4f1de, rescue: 0xff7a59, survey: 0xe9e2d0,
+  'boat-slalom': 0x2ee6a6, explore: 0x9be15d, stunt: 0xff6ad5, multi: 0xf4f1de, rescue: 0xff7a59, survey: 0xe9e2d0, taxi: 0xf5c518,
 };
 const C_LAMP = 0xffb84a, C_STORY = 0xffd23f;
 const C_NEXT = 0x39ff9c, C_CHECK = 0x6fd3ff, C_GOAL = 0xffd23f, C_PLACE = 0xffd24a, C_PLACE_SEEN = 0x8d99a6;
@@ -47,6 +47,7 @@ const short = (p: Place) => p.name.replace(/\s+(Dock|Airstrip|Pier|Harbou?r)$/i,
 type CPType = 'gate' | 'ring' | 'buoy' | 'point' | 'zone';
 interface CP { type: CPType; x: number; z: number; y: number; r: number; air: boolean; yaw: number; hw: number; forms: Form[] | null; label: string; /** dense road points leading here (tests only) */ via?: Pt[];
   /** stop here (speed under 4 m/s, inside r) for this many seconds */ stop?: number; /** someone is picked up here */ pickup?: boolean;
+  /** (taxi) the fare gets out here */ dropoff?: boolean;
   /** zone: hold the jet level, over it, for this many seconds */ steady?: number }
 interface Stunt { type: 'hold' | 'airtime' | 'altitude' | 'jump'; v: number; t: number }
 interface Spec {
@@ -207,7 +208,7 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
   function* startOf(kind: MissionKind, src: Src): Generator<void, { x: number; z: number; yaw: number; y: number; r: number; air: boolean; place?: Place } | null> {
     const r = yield* startOf0(kind, src);
     if (!r || r.air || kind === 'boat-slalom' || (kind === 'rescue' && src.place?.kind === 'dock') || !blockedAt(r.x, r.z, 10)) return r;
-    if (kind === 'delivery' || kind === 'race' || kind === 'time-trial' || kind === 'multi' || kind === 'rescue') return null;
+    if (kind === 'delivery' || kind === 'race' || kind === 'time-trial' || kind === 'multi' || kind === 'rescue' || kind === 'taxi') return null;
     for (const d of [25, 55]) for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4, x = r.x + Math.sin(a) * d, z = r.z + Math.cos(a) * d; if (W.depthAt(x, z) < -0.3 && slopeAt(x, z) < 0.5 && !blockedAt(x, z, 10)) return { ...r, x, z, y: surf(x, z) }; }
     return null;
   }
@@ -216,7 +217,7 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     const wet = kind === 'boat-slalom' || (kind === 'rescue' && p?.kind === 'dock');
     if (wet && !(p && p.kind === 'dock' && W.depthAt(p.x, p.z) > 1.5)) { const sh = yield* shoreFrom(src.x, src.z); return sh ? { x: sh.x, z: sh.z, yaw: sh.yaw, y: WATER, r: GROUND_R + 6, air: false, place: p } : null; }
     if ((kind === 'air-rings' || kind === 'survey') && p && p.kind === 'peak') return { x: p.x, z: p.z, yaw: p.yaw, y: surf(p.x, p.z) + 75, r: AIR_R, air: true, place: p };
-    const roadKind = kind === 'delivery' || kind === 'race' || kind === 'time-trial' || kind === 'multi' || (kind === 'rescue' && !wet);
+    const roadKind = kind === 'delivery' || kind === 'race' || kind === 'time-trial' || kind === 'multi' || kind === 'taxi' || (kind === 'rescue' && !wet);
     if (roadKind || !p || (p.kind === 'town' && !wet)) {
       const h = nr(src.x, src.z);
       const lim = p ? p.r * 1.3 + 40 : 50;
@@ -476,6 +477,29 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     return { title: `Rescue: ${nm}`, formField: 'any', allowed: ROAD_FORMS, cps: [g1, stop, g2, fin], legs: [{ len: L * 2, cruise: 48 }], extra: 12, objective0: g1.label,
       brief: `Stop beside ${nm}, then bring them home: ${km(L * 2)}. Car or bike.`, stranded: st };
   }
+  /** a fare hailing a cab a few blocks off: stop beside them (they walk over and get in), drive them across town, stop to
+   *  let them out. Car only. The fare is a real person on the kerb when the city has people (world.crowd). */
+  function* genTaxi(sp: StartPt, tier: number, rnd: () => number): Generator<void, Gen | null> {
+    const fare = fareFor(W.seed, `${Math.round(sp.x)},${Math.round(sp.z)}`), nm = fare.name;
+    const pts = yield* walkRoad(sp.x, sp.z, sp.yaw + (rnd() < 0.5 ? 0 : Math.PI), 2 + Math.floor(rnd() * 3), 110, rnd, 0.35);
+    if (pts.length < 2) return null;
+    const pk = pts[pts.length - 1];
+    if (W.depthAt(pk.x, pk.z) > -0.3 || slopeAt(pk.x, pk.z) > 0.6 || blockedAt(pk.x, pk.z, 6)) return null;
+    // where to: another district, 0.6 to 2.5 km off by road
+    const here = sp.place ?? nearestName(sp.x, sp.z).p, want = 700 + tier * 320;
+    const towns = pn(pk.x, pk.z, 1100 + tier * 650, 'town').filter(t => t.id !== here?.id && Math.hypot(t.x - pk.x, t.z - pk.z) > 550);
+    if (!towns.length) return null;
+    towns.sort((a, b) => Math.abs(Math.hypot(a.x - pk.x, a.z - pk.z) - want) - Math.abs(Math.hypot(b.x - pk.x, b.z - pk.z) - want));
+    const dest = towns[Math.floor(rnd() * Math.min(3, towns.length))], B = pname(dest);
+    const leg = yield* roadLeg(pk.x, pk.z, dest.x, dest.z, ['car'], rnd, B, 16); if (!leg) return null;
+    const fin = leg.cps[leg.cps.length - 1]; if (nr(fin.x, fin.z).dist > 45 || W.depthAt(fin.x, fin.z) > 0 || slopeAt(fin.x, fin.z) > 0.7) return null;
+    const pick = point(pk.x, pk.z, 16, pk.yaw, ['car'], `Pick up ${nm}`); pick.stop = 1.2; pick.pickup = true; pick.via = pts;
+    const drop = point(fin.x, fin.z, 16, fin.yaw, ['car'], `Drop ${nm} at ${B}`); drop.stop = 1.2; drop.dropoff = true; drop.via = fin.via;
+    for (const c of leg.cps) if (c !== fin) c.label = `Take ${nm} to ${B}`;
+    const L1 = pathLen(sp.x, sp.z, pts);
+    return { title: `Taxi: ${nm} to ${B}`, formField: 'car', allowed: ['car'], cps: [pick, ...leg.cps.slice(0, -1), drop], legs: [{ len: L1, cruise: 38 }, { len: leg.len, cruise: 46 }], extra: 16,
+      objective0: pick.label, brief: `Pick up ${nm} on the kerb, then drive them to ${B}: ${km(L1 + leg.len)}. Car only.`, ctx: { dest: B }, stranded: { name: nm, why: fare.why } };
+  }
   /** fly the jet over two or three places and hold it level over each, for a photo */
   function* genSurvey(sp: StartPt, tier: number, rnd: () => number): Generator<void, Gen | null> {
     const rad = 2200 + tier * 500;
@@ -508,7 +532,8 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     let title = '', why = '', key = '', cg: CargoDef | undefined;
     if (ch) { title = fill(ch.alt.title, ctx as never); why = fill(ch.alt.why, ctx as never); cg = ch.alt.cargo; key = 'ch:' + ch.id; }
     else if (kind === 'delivery') { cg = cargoFor(who, h, used); key = 'c:' + cg[1]; }
-    else if (kind !== 'rescue') { const pt = pitchFor(who, kind, ctx, h, used, g.stunt?.type); title = pt.title; why = pt.why; key = pt.key; }
+    else if (kind !== 'rescue' && kind !== 'taxi') { const pt = pitchFor(who, kind, ctx, h, used, g.stunt?.type); title = pt.title; why = pt.why; key = pt.key; }
+    if (kind === 'taxi' && g.stranded) { why = why || g.stranded.why; title = title || g.title; key = key || 't:' + g.stranded.name; }
     if (kind === 'rescue' && g.stranded) { const n = g.stranded.name; if (!why) why = fill(g.stranded.why, ctx as never); if (!title) title = pickH([`Fetch ${n}`, `${n} needs a lift`, `Bring ${n} home`, `${n}, stranded`], h >>> 4); key = key || 'r:' + n; }
     if (kind === 'multi' && !cg) { const own = (folk.length ? who : who); void own; cg = MULTI_LOADS[(h >>> 5) % MULTI_LOADS.length]; }
     if (kind === 'delivery' && cg) { const D = ctx.dest ?? 'town'; if (!title) title = (h >>> 6) % 2 ? `${cg[1]} for ${D}` : `${cg[1]} to ${D}`; if (!why) why = fill(cg[3], ctx as never); }
@@ -534,12 +559,12 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
   function* build(kind: MissionKind, src: Src, ch: ChainPick | null = null): Generator<void, Spec | null> {
     const n = doneCount.get(src.key) ?? 0;
     const rnd = mulberry(h32(W.seed, strHash(src.key), strHash(kind), n));
-    yield* warmArea(src.x, src.z, kind === 'multi' ? 8000 : kind === 'air-rings' ? 6800 : kind === 'explore' ? 4900 : kind === 'survey' ? 4900 : kind === 'delivery' ? 4500 : 3600);
+    yield* warmArea(src.x, src.z, kind === 'multi' ? 8000 : kind === 'air-rings' ? 6800 : kind === 'explore' ? 4900 : kind === 'survey' ? 4900 : kind === 'delivery' || kind === 'taxi' ? 4500 : 3600);
     const sp = yield* startOf(kind, src); if (!sp) return null;
     if ((kind === 'air-rings' || kind === 'survey') && !(sp.place && (sp.place.kind === 'peak' || sp.place.kind === 'airstrip'))) return null;
     const level = store.profile.level; let tier = pickTier(level, sp.x, sp.z, rnd);
     if (ch && ch.step === 2) tier = Math.min(5, tier + 1); // the last step of a storyline is the big one
-    const g = yield* ({ delivery: genDelivery, race: genRace, 'time-trial': genTrial, 'air-rings': genAir, 'boat-slalom': genSlalom, explore: genExplore, stunt: genStunt, multi: genMulti, rescue: genRescue, survey: genSurvey } as const)[kind](sp, tier, rnd);
+    const g = yield* ({ delivery: genDelivery, race: genRace, 'time-trial': genTrial, 'air-rings': genAir, 'boat-slalom': genSlalom, explore: genExplore, stunt: genStunt, multi: genMulti, rescue: genRescue, survey: genSurvey, taxi: genTaxi } as const)[kind](sp, tier, rnd);
     if (!g) return null;
     for (const c of g.cps) { if (c.air || c.type === 'buoy' || c.forms?.[0] === 'boat' || c.forms?.[0] === 'jet') continue; if (blockedAt(c.x, c.z, c.type === 'gate' ? 9 : 6)) return null; yield; }
     // length (straight legs) and time
@@ -568,8 +593,8 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
   let markersDirty = true, visDirty = true;
 
   const ALLOWED: Record<string, MissionKind[]> = {
-    town: ['delivery', 'race', 'time-trial', 'explore', 'stunt', 'multi', 'boat-slalom', 'rescue'],
-    cell: ['race', 'time-trial', 'delivery', 'stunt', 'explore', 'boat-slalom', 'multi', 'rescue'],
+    town: ['taxi', 'delivery', 'race', 'time-trial', 'explore', 'stunt', 'multi', 'boat-slalom', 'rescue'],
+    cell: ['taxi', 'race', 'time-trial', 'delivery', 'stunt', 'explore', 'boat-slalom', 'multi', 'rescue'],
     dock: ['boat-slalom', 'boat-slalom', 'explore', 'rescue'],
     airstrip: ['air-rings', 'air-rings', 'stunt', 'survey'],
     peak: ['air-rings', 'survey'],
@@ -614,7 +639,9 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
       const base = c.place ? ALLOWED[c.place.kind] : ALLOWED.cell;
       const counts: Record<string, number> = {}; for (const s of specs) counts[s.m.kind] = (counts[s.m.kind] ?? 0) + 1;
       const pool = Array.from(new Set(base)).filter(k => (counts[k] ?? 0) < (k === 'boat-slalom' || k === 'multi' || k === 'rescue' || k === 'survey' ? 1 : MAX_PER_KIND)); if (!pool.length && !ch) continue;
-      pool.sort((a, b) => (counts[a] ?? 0) - (counts[b] ?? 0) + (h32(strHash(c.key), strHash(a)) / 4294967296 - 0.5) * 1.5);
+      // (round 13) a taxi job is always on offer somewhere: tried first until there is one
+      const first = (k: MissionKind) => (k === 'taxi' && !counts.taxi ? -3 : 0);
+      pool.sort((a, b) => (counts[a] ?? 0) - (counts[b] ?? 0) + first(a) - first(b) + (h32(strHash(c.key), strHash(a)) / 4294967296 - 0.5) * 1.5);
       let made = false;
       // a storyline step: always once it has begun, half the time before (so not every town opens with one)
       if (ch && (ch.step > 0 || h32(W.seed, strHash(c.key), 77, doneCount.get(c.key) ?? 0) % 2 === 0)) {
@@ -651,6 +678,9 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
   let holdT = 0, airT = 0, airSince = 0, jumpX = 0, jumpZ = 0, jumpOn = false, stuntKey = '';
   // round 6: the load, the radio, stops and steady holds
   let cargo: CargoRun | null = null; const cev: CargoEvt = { hit: 0, air: 0, landed: false };
+  /** (taxi) the fare waiting on the kerb (a crowd id), until they get in */
+  let fareId = -1;
+  W.crowd?.on(e => { if (e.type === 'hit' && fareId >= 0 && e.id === fareId && act && !act.result) { fareId = -1; end(false, 'You knocked down your fare'); } });
   let stopT = 0, steadyT = 0, nearT = 0, saidMid = false, saidNear = false, saidLate = false, lastSay = -99, knockSay = -99, chatAt = 0, cargoKey = '';
   const radioQ: Array<{ t: number; line: RadioLine }> = []; const seen = new Set<string>();
   let revealJob: { x: number; z: number; n: number } | null = null;
@@ -699,6 +729,7 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     const spare = s.m.time > 0 ? `${cargo ? ',' : ''} with ${fmtT(Math.max(0, s.m.time - used))} to spare` : '';
     const how = !cargo ? '' : c!.kind === 'fragile' ? `, ${Math.round(cargo.value * 100)}% intact` : c!.kind === 'perishable' ? (cargo.value > 0.95 ? ', still fresh' : `, ${Math.round(cargo.value * 100)}% fresh`) : c!.kind === 'passenger' ? (cargo.value > 0.85 ? ', all smiles' : cargo.value > 0.5 ? ', a little shaken' : ', very shaken') : '';
     if (k === 'rescue') return `${t.pax} is home safe${how}${spare}.`;
+    if (k === 'taxi') return `${t.pax} got to ${t.ctx.dest}${how}${spare}.`;
     if (k === 'delivery') return `${c ? (c.kind === 'passenger' ? t.pax : c.short) : 'The load'} reached ${t.ctx.dest}${how}${spare}.`;
     if (k === 'multi') return `${c ? c.short : 'The load'} went by road, water${s.cps.some(q => q.air || q.forms?.[0] === 'jet') ? ' and air' : ''} to ${t.ctx.dest}${how}.`;
     if (k === 'explore') return `${t.ctx.list} are on the map now.`;
@@ -709,6 +740,7 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
   }
   function end(ok: boolean, reason: string) {
     if (!act || !actSpec) return;
+    if (fareId >= 0) { W.crowd?.release?.(fareId); fareId = -1; }
     const s = actSpec, used = act.elapsed, t = s.tale;
     const stars = ok ? (s.m.time > 0 ? starsFor(used, s.m.time) : 1) : 1;
     const st = storyOf(store.profile), trust0 = st.trust[t.home.id] ?? 0, tl0 = trustLabel(trust0);
@@ -746,7 +778,7 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
       xp = Math.round(xp * (final ? 1 : 1.1));
     }
     // a lamp where the load arrived
-    if (ok && (s.m.kind === 'delivery' || s.m.kind === 'rescue' || s.m.kind === 'multi')) {
+    if (ok && (s.m.kind === 'delivery' || s.m.kind === 'rescue' || s.m.kind === 'multi' || s.m.kind === 'taxi')) {
       const f = s.cps[s.cps.length - 1]; let lx = f.x + Math.cos(f.yaw) * 11, lz = f.z - Math.sin(f.yaw) * 11;
       if (W.depthAt(lx, lz) > -0.2 || blockedAt(lx, lz, 2)) { lx = f.x - Math.cos(f.yaw) * 11; lz = f.z + Math.sin(f.yaw) * 11; }
       if (W.depthAt(lx, lz) < -0.2) { st.lit.push({ x: lx, z: lz, label: `${s.m.title}` }); if (st.lit.length > 48) st.lit.splice(0, st.lit.length - 48); lampsAt = NaN; }
@@ -821,7 +853,9 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     if (c.stop) { // stop beside someone: inside the circle, nearly still, for a moment
       const f = allowedNow(), inside = Math.hypot(p.x - c.x, p.z - c.z) < c.r && (!f || f.includes(p.form));
       if (inside && Math.abs(p.speed) < 4) stopT += dt; else stopT = Math.max(0, stopT - dt * 2);
-      a.hold = inside ? Math.min(1, stopT / c.stop) : 0; hit = stopT >= c.stop;
+      // (taxi) the fare walks over once the vehicle has stopped; the stop counts when they are beside it
+      const walked = !(c.pickup && fareId >= 0 && W.crowd?.approach) || (stopT > 0.3 && W.crowd.approach(fareId, p.x, p.z));
+      a.hold = inside ? Math.min(1, stopT / c.stop) * (walked ? 1 : 0.85) : 0; hit = stopT >= c.stop && walked;
       const o = inside ? (Math.abs(p.speed) < 4 ? `Hold still: ${c.label.replace(/^Stop /, '')}` : 'Slow down to a stop') : c.label; if (a.objective !== o) a.objective = o;
     } else if (c.type === 'zone') { // a photo: over the place, wings level, nose level
       const over = Math.hypot(p.x - c.x, p.z - c.z) < c.r && p.form === 'jet' && !p.grounded && p.alt > 25;
@@ -834,7 +868,8 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
       idx++; a.done++; stopT = steadyT = 0; a.hold = undefined;
       emit({ type: 'checkpoint', done: a.done, total: a.total });
       markersDirty = visDirty = true;
-      if (c.pickup) { paxSay('rescued', 'good'); talk('mid', 'info', 0.4); saidMid = true; chatAt = clock + 20; }
+      if (c.pickup) { paxSay(s.m.kind === 'taxi' ? 'board' : 'rescued', 'good'); talk('mid', 'info', 0.4); saidMid = true; chatAt = clock + 20; if (fareId >= 0) { W.crowd?.board?.(fareId); fareId = -1; } }
+      if (c.dropoff) { const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw); W.crowd?.alight?.(p.x + rx * 1.6, p.z + rz * 1.6); }
       if (idx >= s.cps.length) { end(true, 'Finished'); return; }
       const nf = s.cps[idx].forms, pf = c.forms;
       if (nf && pf && nf[0] !== pf[0]) { wrongT = -3; emit({ type: 'toast', text: `Switch to the ${nf[0]}` }); }
@@ -882,11 +917,13 @@ export function createMissions(scene: THREE.Scene, world: World, store: Store): 
     emit({ type: 'started', mission: s.m });
     talk('start', 'info', 0.3);
     if (tc?.kind === 'passenger' && tc.from === 0) paxSay('board', 'info', 0.5);
+    if (s.m.kind === 'taxi') { const pk = s.cps.find(c => c.pickup); fareId = pk && W.crowd?.hail ? W.crowd.hail(pk.x, pk.z) : -1; paxSay('hail', 'info', 2.2); }
     chatAt = clock + 22;
     return true;
   }
   function abandon() {
     if (!act) return;
+    if (fareId >= 0) { W.crowd?.release?.(fareId); fareId = -1; }
     const had = !act.result; act = null; actSpec = null; cargo = null; radioQ.length = 0; markersDirty = visDirty = true;
     if (had) emit({ type: 'toast', text: 'Mission abandoned' });
   }

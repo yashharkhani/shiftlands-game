@@ -7,9 +7,13 @@
 import { chromium } from 'playwright-core'; import fs from 'node:fs'; import path from 'node:path';
 const src = 'docs/img-src/cars';
 // type, real length in metres (the sheet sets the other sizes in proportion), and whether its paint takes a tint
-// (the police car joins as type 5 once it has a clean sheet: the first one is in docs/img-src/cars/rejected)
 const TYPES = [['sedan', 4.75, 1], ['hatch', 4.15, 1], ['suv', 4.65, 1], ['van', 5.1, 1], ['taxi', 4.75, 0]];
-const ROW = 340, AW = 2048, CELLS = [[0, 768], [768, 768], [1536, 256], [1792, 256]]; // side, top, front, rear: x, width
+// police cars: our own saloon and SUV repainted in an original livery, straight on the photo views (Gemini's police
+// sheets all came out as a real police cruiser: docs/img-src/cars/rejected). The paint keeps the photo's light and
+// shade: white above, a navy band along the lower body edged with a reflective lime line, navy lower front and rear,
+// a black push bar on the front.
+const POLICE = [['police', 'sedan'], ['police-suv', 'suv']];
+const ROW = 290, AW = 2048, CELLS = [[0, 768], [768, 768], [1536, 256], [1792, 256]]; // side, top, front, rear: x, width
 const N = 14; // stations along the car
 
 const b = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
@@ -114,6 +118,7 @@ for (const [name, L, tint] of TYPES) {
   out.push({ name, L, H: +Hh.toFixed(3), W: +Wb.toFixed(3), Wt: +Wt.toFixed(3), Wf: +Wf.toFixed(3), Wr: +Wr.toFixed(3), sill: +sill.toFixed(3), paint: +r.paint.toFixed(3), tint, wheels, wf, stations });
   console.log(name.padEnd(7), `L ${L} H ${Hh.toFixed(2)} W ${Wb.toFixed(2)} (front ${Wf.toFixed(2)}) sill ${sill.toFixed(2)} wheels ${wheels.map(w => w.z.toFixed(2) + '/' + w.r.toFixed(2)).join(' ')} paint ${r.paint.toFixed(2)} mirrored ${r.flipped.map(f => f ? 'yes' : 'no').join('/')}`);
 }
+for (const [name, base] of POLICE) { const k = TYPES.findIndex(t => t[0] === base); if (!out[k]) continue; out.push({ ...out[k], name, tint: 0 }); const o = out[k]; imgs.push({ ...imgs[k], police: o.paint, wheels: o.wheels.map(w => ({ u: (w.z + o.L / 2) / o.L, v: w.r / o.H, ru: w.r / o.L * 1.1, rv: w.r / o.H * 1.1 })) }); }
 // ---- the atlas: row per type; side, plan, front, rear, each cut to its outline's box
 const atlas = await p.evaluate(async ({ imgs, ROW, AW, CELLS }) => {
   const c = document.createElement('canvas'); c.width = AW; c.height = AW; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
@@ -122,6 +127,26 @@ const atlas = await p.evaluate(async ({ imgs, ROW, AW, CELLS }) => {
     if (!imgs[t]) continue;
     const im = new Image(); im.src = imgs[t].url; await im.decode();
     for (let q = 0; q < 4; q++) { const bb = imgs[t].B4[q], [cx, cw] = CELLS[q]; x.drawImage(im, bb.x0, bb.y0, bb.x1 - bb.x0 + 1, bb.y1 - bb.y0 + 1, cx, t * ROW, cw, ROW); }
+    if (imgs[t].police === undefined) continue;
+    // the livery: every paint texel (unsaturated, not dark) takes white or navy at the photo's own light and shade
+    const pl = imgs[t].police, WHITE = [0.8, 0.805, 0.81], NAVY = [0.06, 0.1, 0.24], LIME = [0.72, 0.92, 0.24], wh = imgs[t].wheels;
+    for (let q = 0; q < 4; q++) {
+      const [cx, cw] = CELLS[q], id = x.getImageData(cx, t * ROW, cw, ROW), a = id.data;
+      const band = q === 0 ? 0.47 : q === 1 ? -1 : 0.43; // up to where the navy reaches (share of the height, from the ground)
+      for (let yy = 0; yy < ROW; yy++) for (let xx = 0; xx < cw; xx++) {
+        const i = (yy * cw + xx) * 4, R = a[i] / 255, G = a[i + 1] / 255, B = a[i + 2] / 255, mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+        const l = 0.299 * R + 0.587 * G + 0.114 * B, sat = mx > 0 ? (mx - mn) / mx : 0;
+        if (!(sat < 0.2 && l > 0.13)) continue;
+        const v = 1 - (yy + 0.5) / ROW, k = Math.min(1.22, l / pl), u = (xx + 0.5) / cw;
+        if (q === 0 && wh.some(w => ((u - w.u) / w.ru) ** 2 + ((v - w.v) / w.rv) ** 2 < 1)) continue; // the wheels keep their own metal
+        const c = Math.abs(v - band) < 0.012 ? LIME : v < band ? NAVY : WHITE;
+        a[i] = Math.min(255, c[0] * k * 255); a[i + 1] = Math.min(255, c[1] * k * 255); a[i + 2] = Math.min(255, c[2] * k * 255);
+      }
+      x.putImageData(id, cx, t * ROW);
+    }
+    // the push bar over the front's lower middle
+    { const [cx, cw] = CELLS[2], y0 = t * ROW; x.fillStyle = '#121316';
+      x.fillRect(cx + cw * 0.3, y0 + ROW * 0.6, cw * 0.4, ROW * 0.05); x.fillRect(cx + cw * 0.33, y0 + ROW * 0.6, cw * 0.05, ROW * 0.3); x.fillRect(cx + cw * 0.62, y0 + ROW * 0.6, cw * 0.05, ROW * 0.3); }
   }
   return c.toDataURL('image/webp', 0.88);
 }, { imgs, ROW, AW, CELLS });

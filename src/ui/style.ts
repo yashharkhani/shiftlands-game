@@ -139,6 +139,19 @@ export const CSS = `
 #h-stats .bar{width:150px;height:3px;background:var(--faint);position:relative}
 #h-stats .bar i{position:absolute;inset:0 auto 0 0;background:var(--hot);width:0;box-shadow:0 0 8px var(--hot);transition:width .5s}
 #h-stats .fps{color:var(--faint);margin-top:8px;font-size:9px}
+#h-stats .wanted{margin-top:10px}
+#h-stats .stars{display:flex;gap:3px;justify-content:flex-end}
+#h-stats .stars svg{width:20px;height:20px;fill:rgba(255,246,234,.12);stroke:rgba(255,246,234,.45);stroke-width:1.2}
+#h-stats .stars svg.on{fill:#fff6ea;stroke:#fff6ea;filter:drop-shadow(0 0 5px rgba(255,246,234,.55))}
+#h-stats .wanted.lost .stars svg.on{animation:pulse .7s infinite}
+#h-stats .bust{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin-top:6px;color:#ff5a4a}
+#h-stats .bb{width:110px;height:3px;background:var(--faint);position:relative}
+#h-stats .bb i{position:absolute;inset:0 auto 0 0;width:0;background:#ff3b30;box-shadow:0 0 8px #ff3b30}
+#h-busted{left:0;right:0;top:34vh;text-align:center;z-index:4;opacity:0;transform:scale(1.15);transition:opacity .35s,transform .5s cubic-bezier(.2,.9,.2,1);pointer-events:none}
+#h-busted.on{opacity:1;transform:none}
+#h-busted b{display:block;font:800 clamp(56px,11vw,128px)/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#fff6ea;text-shadow:0 0 30px rgba(255,59,48,.75),0 0 60px rgba(59,107,255,.5)}
+#h-busted .lbl{display:inline-block;margin-top:14px;padding:6px 12px;background:var(--glass);font-size:13px}
+.sl .toast.wnt .ic{color:#ff5a4a}
 #h-speed{left:28px;bottom:28px;z-index:2}
 #h-speed .v{font-size:84px;line-height:.85}
 #h-speed .u{color:var(--dim);margin-left:8px;font-size:11px}
@@ -324,6 +337,7 @@ export const CSS = `
   #h-stats .cash{font-size:26px}
   #h-stats .bar{width:60px}
   #h-stats .fps{display:none}
+  #h-stats .wanted{position:absolute;right:0;top:252px;margin:0}#h-stats .stars svg{width:17px;height:17px}#h-stats .bb{width:70px}
   #h-map{right:12px;top:72px;bottom:auto;width:122px;height:122px;box-shadow:0 0 0 2px rgba(255,246,234,.5),0 6px 20px rgba(10,5,2,.5)}
   #h-place{right:6px;top:198px;bottom:auto;width:134px;font-size:9px}
   #h-speed{left:12px;top:12px;bottom:auto}

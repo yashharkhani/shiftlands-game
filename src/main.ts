@@ -114,7 +114,7 @@ function nearSolids() {
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER },
-  solids, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
+  solids, movers: world.police?.movers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
   onHit: (k, tier) => audio.hit?.(k, tier === 'wreck'),
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
@@ -137,6 +137,16 @@ const crash = new Crash(sim, fleet, {
   },
 });
 fleet.onReplace(form => crash.refit(form)); // the garage swapped a build: the crash takes the new one's pieces
+// someone on foot hit: a thump (people never change the vehicle's physics: the crashes stay repeatable)
+world.crowd?.on(e => { if (e.type === 'hit') { audio.hit?.(Math.min(0.5, 0.08 + e.speed / 120), false); if (st.playing) world.police?.crime(e.x, e.z); } });
+// busted: a fine, a moment to take it in, then back on a road near by with the chase called off
+const bust = { t: 0, fine: 0 };
+world.police?.on(e => {
+  if (e.type !== 'busted') return;
+  // the fine: by stars, but never more than half the cash in hand (at least $25 when there is that much)
+  const cash = profile().cash, fine = Math.min(cash, e.fine, Math.max(25, Math.round(cash * 0.5 / 5) * 5)); e.fine = fine; bust.t = 3; bust.fine = fine; audio.ui('deny');
+  if (fine > 0) store.patch({ cash: profile().cash - fine });
+});
 
 // ---------------- the garage turntable: its own small scene, drawn instead of the world while the garage screen is up
 const stage = new THREE.Scene(), stageCam = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.2, 200), turn = new THREE.Group();
@@ -200,7 +210,8 @@ const actions: Actions = {
   buy(id) { const v = VARIANTS.find(x => x.id === id); if (!v || profile().owned.includes(id) || profile().level < v.level || !store.spend(v.price)) return false; store.own(id); actions.equip(id); return true; },
   startMission(id) { missions.start(id); },
   abandonMission() { missions.abandon(); },
-  travel(x, z) { const h = world.nearestRoad(x, z); placeAt(h.x, h.z, h.yaw, sim.land); st.playing = true; st.paused = false; ui.show('play'); },
+  travel(x, z) { if (world.police?.state.stars) return; // no fast travel out of a chase
+    const h = world.nearestRoad(x, z); placeAt(h.x, h.z, h.yaw, sim.land); st.playing = true; st.paused = false; ui.show('play'); },
   setCamera(m) { st.camMode = m; },
   setQuality(qv) { store.patch({ settings: { ...profile().settings, quality: qv } }); if (qv === 'high') setLevel(0); else if (qv === 'low') setLevel(4); },
   reset() { const h = world.nearestRoad(sim.pos.x, sim.pos.z); placeAt(h.x, h.z, h.yaw, sim.land); },
@@ -219,6 +230,7 @@ const cam = { yaw: spawn.yaw, pitch: 0, dist: 7.5, h: 2.1, fov: 58 };
 const k = (...c: string[]) => c.some(x => keys.has(x)) ? 1 : 0;
 function input(): Input {
   if (!st.playing || st.paused || ui.capturing) return { throttle: 0, steer: 0, pitch: 0, boost: false, brake: false };
+  if (bust.t > 0) return { throttle: 0, steer: 0, pitch: 0, boost: false, brake: true };
   const pad = navigator.getGamepads?.()[0], inv = profile().settings.invertY ? -1 : 1;
   const i: Input = { throttle: k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), steer: k('KeyA', 'ArrowLeft') - k('KeyD', 'ArrowRight'), pitch: (k('KeyS', 'ArrowDown') - k('KeyW', 'ArrowUp')) * inv, boost: !!k('ShiftLeft', 'ShiftRight'), brake: !!k('ControlLeft', 'KeyX') };
   if (pad) { const dz = (x: number) => Math.abs(x) < 0.12 ? 0 : x; i.steer ||= -dz(pad.axes[0]); i.pitch ||= dz(pad.axes[1]) * inv; i.throttle ||= (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0); i.boost ||= !!pad.buttons[0]?.pressed; }
@@ -270,6 +282,11 @@ function tick(dtReal: number) {
     const c0 = performance.now(); missions.update(dt, player); lap('missions', c0);
     // the missions module keeps the record (distance, top speed, last position) in the save
   }
+  // people walk on behind the title screen too; they stop with the game
+  world.crowd?.update(st.paused || ui.screen === 'map' || ui.screen === 'garage' || ui.screen === 'journal' ? 0 : live ? dt : dtReal, player, camera);
+  // the police: the chase moves with the game; after a bust, back on a road and the chase is over
+  world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
+  if (bust.t > 0 && live && (bust.t -= dtReal) <= 0) { world.police?.clear(); const h = world.nearestRoad(sim.pos.x, sim.pos.z); placeAt(h.x, h.z, h.yaw, sim.land); }
 
   fleet.place(sim.pos, sim.pitch, sim.yaw, sim.roll); fleet.animate({ sim, t: frame.time, throttle: inp.throttle }); fleet.show(sim.form, sim.to, sim.p);
   crash.apply(dt); // the pieces of a wreck, flying apart or flying home
@@ -366,6 +383,11 @@ function tick(dtReal: number) {
   let c1 = performance.now(); world.update(sim.pos, dtReal, warm > 0); c1 = lap('world', c1);
   ui.update(dtReal, player, frame.fps); lap('ui', c1);
   audio.update(dtReal, player, { throttle: crash.wrecked ? 0 : readThrottle, rebuild: busy ? sim.p : crash.progress, paused: !live }); // the wreck's rebuild sounds like a rebuild
+  { // the siren: as loud as the nearest unit in the chase is near
+    const ps = world.police?.state; let g = 0;
+    if (ps && ps.stars > 0 && live) for (const u of ps.units) g = Math.max(g, 1 - Math.hypot(u.x - sim.pos.x, u.z - sim.pos.z) / (u.kind === 'heli' ? 500 : 320));
+    audio.siren?.(g);
+  }
 }
 
 /** quality steps, cheapest loss first: 0 full, 1 lower resolution, 2 a soft patch instead of the shadow map, 3 no bloom, 4 lowest resolution */
@@ -381,6 +403,7 @@ boot(0.75, 'Compiling the world');
 renderer.setAnimationLoop(now => {
   const dt = clamp((now - frame.last) / 1000, 0, 0.05); frame.last = now; engine.update();
   let c2 = performance.now(); if (dt > 0 && !frame.hold) tick(dt); c2 = lap('tick', c2); // hold (tests): only scripted steps move the game
+  world.police?.warm(warm > 1);
   if (warm > 0) { warm--; for (const c of Object.values(fleet.crafts)) { c.root.visible = true; fleet.group.add(c.root); }
     // the mission beacons, rings, gates and buoys: draw each once now, so the first offer does not compile a pipeline mid-drive
     for (const o of missions.group.children as THREE.InstancedMesh[]) { if (warm > 0 && o.isInstancedMesh && o.count === 0) { o.count = 1; o.visible = true; o.userData.warm = 1; } else if (warm === 0 && o.userData.warm) { o.count = 0; o.visible = false; delete o.userData.warm; } }
@@ -419,7 +442,7 @@ addEventListener('pagehide', () => store.save());
 
 // ---------------- test hooks (scripts/shot.mjs)
 (window as any).__m = {
-  audio, gpu, gpuName, lowQ, sim, fleet, world, missions, store, garage, ui, camera, renderer, scene, frame, st, look, actions, player, crash, solids, get ready() { return gpuReady; },
+  audio, gpu, gpuName, lowQ, sim, fleet, world, missions, bust, store, garage, ui, camera, renderer, scene, frame, st, look, actions, player, crash, solids, get ready() { return gpuReady; },
   set(o: any) {
     if (o.play) actions.play();
     if (o.at) placeAt(o.at[0], o.at[1], o.at[2] ?? 0, o.at[3]);

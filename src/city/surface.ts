@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { float, vec3, dot, cross, normalize, abs, sign, dFdx, dFdy, positionView } from 'three/tsl';
 
-export const TEX = ['asphalt', 'brick', 'concrete', 'plaster', 'metal', 'roof', 'pavement', 'grass', 'tiles', 'facade', 'cars', 'leaves', 'palm', 'bark'] as const;
+export const TEX = ['asphalt', 'brick', 'concrete', 'plaster', 'metal', 'roof', 'pavement', 'grass', 'tiles', 'facade', 'cars', 'leaves', 'palm', 'bark', 'people'] as const;
 export type TexName = typeof TEX[number];
 
 let cache: Record<string, THREE.Texture> | null = null;

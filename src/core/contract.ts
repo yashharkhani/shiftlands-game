@@ -61,6 +61,55 @@ export interface World extends Terrain {
   topAt?(x: number, z: number, r: number): number;
   /** (city) the district a point is in, for the HUD; '' when none */
   areaName?(x: number, z: number): string;
+  /** (city) the people on the pavements round the player */
+  crowd?: Crowd;
+  /** (city) the police: wanted stars, the chase, busted */
+  police?: Police;
+}
+/** something that moves and can be knocked (a patrol car): a capsule (half width hx, half length hz) on the ground with
+ *  its own velocity and mass (t). The same shape as the crash module's Mover. */
+export interface Mover { x: number; z: number; yaw: number; hx: number; hz: number; vx: number; vz: number; m: number; on: boolean; hit(dvx: number, dvz: number, spin: number): void }
+export type PoliceKind = 'car' | 'heli' | 'boat';
+export interface PoliceState {
+  /** 0 = not wanted, up to 5 */ stars: number;
+  /** some unit can see the player now (the stars flash when not) */ seen: boolean;
+  /** 0..1 how close they are to busting the player */ catching: number;
+  /** the units in the chase, for the maps */ units: Array<{ x: number; z: number; kind: PoliceKind }>;
+}
+export type PoliceEvent = { type: 'wanted'; stars: number }
+  /** fine: what it costs (the game sets what it actually took before the UI hears of it) */ | { type: 'busted'; stars: number; fine: number } | { type: 'escaped' };
+export interface Police {
+  readonly state: PoliceState;
+  /** the patrol cars, for the crash module (always the same array; `on` says which are out) */
+  readonly movers: Mover[];
+  /** a crime at a point (someone on foot knocked down, a patrol car rammed): one more star */
+  crime(x: number, z: number): void;
+  /** call once a frame (dt 0 while paused) */
+  update(dt: number, p: PlayerState, o: { wrecked: boolean; camera: THREE.Camera }): void;
+  /** call off the chase at once (after a bust, a new game) */
+  clear(): void;
+  /** draw one of each unit out of sight, so the pipelines are built behind the loading screen */
+  warm(on: boolean): void;
+  on(cb: (e: PoliceEvent) => void): () => void;
+}
+/** what happened to someone on foot */
+export type CrowdEvent = { type: 'hit'; /** who (see hail) */ id: number; x: number; z: number; /** m/s */ speed: number; form: Form };
+export interface Crowd {
+  /** call once a frame (dt 0 while paused): people are made and dropped round the player, move, and react to the vehicle */
+  update(dt: number, p: PlayerState, camera: THREE.Camera): void;
+  on(cb: (e: CrowdEvent) => void): () => void;
+  /** how many people are out now */
+  readonly count: number;
+  /** (taxi) someone waiting on the kerb nearest a point, waving; their id, or -1 when nobody could be put there */
+  hail?(x: number, z: number): number;
+  /** (taxi) the fare walks to the vehicle at (x, z); true once they are beside it */
+  approach?(id: number, x: number, z: number): boolean;
+  /** (taxi) the fare gets in (kept out of sight until they get out) */
+  board?(id: number): void;
+  /** (taxi) the fare who got in gets out at (x, z) and walks off to the pavement */
+  alight?(x: number, z: number): void;
+  /** (taxi) the fare is an ordinary passer-by again (the job is off) */
+  release?(id: number): void;
 }
 export interface WorldOptions { seed: number; /** smaller grids and draw distances for slow machines */ low?: boolean }
 // src/world/index.ts must export:  createWorld(scene: THREE.Scene, opts: WorldOptions): World
@@ -126,6 +175,7 @@ export interface Store {
 // ---------------------------------------------------------------- missions
 export type MissionKind = 'delivery' | 'race' | 'time-trial' | 'air-rings' | 'boat-slalom' | 'explore' | 'stunt' | 'multi'
   /** (round 6) reach someone stranded, stop beside them, bring them back */ | 'rescue'
+  /** (round 13) a fare waiting at the kerb: stop beside them, drive them across town, stop to let them out */ | 'taxi'
   /** (round 6) fly over places and hold the jet steady over each for a photo */ | 'survey';
 export interface Mission {
   id: string; kind: MissionKind; title: string; /** two sentences at most */ brief: string;
@@ -274,5 +324,7 @@ export interface Audio {
   ui(kind: 'move' | 'select' | 'back' | 'deny' | 'buy'): void;
   /** (crashes) the vehicle hit something: k is how hard against what it can take (1 and above wrecks it); wreck: it came apart */
   hit?(k: number, wreck: boolean): void;
+  /** (police) the siren of the chase, 0 (none) to 1 (right here); call once a frame */
+  siren?(gain: number): void;
 }
 // src/audio/index.ts must export:  createAudio(): Audio

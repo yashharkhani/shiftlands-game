@@ -40,6 +40,7 @@ type Pitch = [title: string, why: string];
 interface Role { id: string; title: string; at: PlaceKind[]; color: number; offers: MissionKind[]; cargo?: CargoDef[]; pitch?: Partial<Record<MissionKind, Pitch[]>> }
 
 export const ROLES: Role[] = [
+  { id: 'dispatch', title: 'Cab dispatcher', at: ['town'], color: 0xf5c518, offers: ['taxi'] },
   { id: 'baker', title: 'Baker', at: ['town'], color: 0xf2c078, offers: ['delivery', 'race', 'time-trial'],
     cargo: [
       ['the wedding cake', 'Wedding cake', 'fragile', 'Three tiers, one road, and a bride at {dest} who will inspect the icing.'],
@@ -228,6 +229,7 @@ const GENERIC: Record<MissionKind, Pitch[]> = {
     ['Every way at once', 'It goes by road, then by boat, then by air. You\'re the road, the boat and the air.'],
   ],
   rescue: [],
+  taxi: [],
   survey: [
     ['Photo pass', 'I need sharp photos of {list} from the air. Hold the jet level over each; I\'ll do the rest.'],
     ['Map update', 'The map of {list} is twenty years out of date. Fly over, hold steady, and we\'ll fix that.'],
@@ -259,6 +261,24 @@ const STRANDED_WATER: Array<[who: string, why: string]> = [
   ['a swimmer caught by the tide', 'The tide caught {who} off {here}, and the tide is winning.'],
   ['two kids on an inflatable swan', '{who} and a cousin are drifting out on an inflatable swan. The swan is calm. Nobody else is.'],
 ];
+// taxi: who wants a ride, and why
+const FARES: string[] = [
+  '{who} has a job interview across town in twenty minutes, and the bus just left without them.',
+  '{who} is late for their own birthday dinner. The cake is already lit.',
+  '{who} is the best man, and the wedding started without the rings in the room.',
+  '{who} has front-row tickets and the doors close at eight.',
+  '{who} needs to get to the station. Every train out tonight is the last one, they say.',
+  '{who} just landed, lost their luggage and would very much like to be home.',
+  '{who} is a nurse on the night shift, and the night shift has started.',
+  '{who} left the oven on. Probably. Possibly. They would rather check.',
+  '{who} is carrying a very large painting to a very small gallery.',
+  '{who} has a first date and has changed shirts three times already.',
+];
+/** someone hailing a cab near a point, and why they are in a hurry */
+export function fareFor(seed: number, key: string): { name: string; why: string } {
+  const h = hstr(key, seed + 57), name = GIVEN[(h >>> 7) % GIVEN.length];
+  return { name, why: FARES[(h >>> 3) % FARES.length].replace(/\{who\}/g, name) };
+}
 export function strandedFor(water: boolean, seed: number, key: string): { name: string; label: string; why: string } {
   const h = hstr(key, seed + 31), list = water ? STRANDED_WATER : STRANDED_ROAD, [what, why] = pickH(list, h >>> 3);
   const name = GIVEN[(h >>> 9) % GIVEN.length];
@@ -355,8 +375,9 @@ export function radioLine(p: { temper: Temper }, m: Moment, c: { dest?: string; 
   return fill(pick, c);
 }
 // passengers and the stranded: their own voice, any temper
-export type PMoment = 'board' | 'rescued' | 'chat' | 'air' | 'knock' | 'arrive';
+export type PMoment = 'board' | 'hail' | 'rescued' | 'chat' | 'air' | 'knock' | 'arrive';
 const PAX: Record<PMoment, string[]> = {
+  hail: ['Taxi! Over here! Oh, thank you.', 'You\'re free? Brilliant. I\'m in a hurry.', 'Finally. Hop to it, driver. Please.', 'Hi! Can you go fast? But also safely? Both?'],
   board: ['Hello! Thanks for this. Shall we?', 'Room for one more? Lovely.', 'I\'ll just hold on to this handle. Forever.', 'Seat belt on. Twice.'],
   rescued: ['Oh, thank goodness. I thought I\'d be here all night.', 'You found me! I was about to start naming the rocks.', 'Is that a vehicle? Is it for me? I could cry.', 'Hello! I am so very glad to see you.'],
   chat: ['Is it always this scenic round here?', 'My cousin drives like this. He\'s banned now.', 'Do you mind if I hum? I\'m going to hum.', 'Oh, look at that view. No, don\'t look. Road.', 'Are we nearly there? Sorry. Habit.', 'I once got lost for three days. Different story.', 'You drive very confidently. Is that the word?'],
