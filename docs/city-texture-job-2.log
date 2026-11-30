@@ -1,0 +1,4 @@
+﻿I am testing the image generation capability with the first texture (`pavement`) before generating the rest of the set.
+NO_IMAGE_GEN — The `image-generator` subagent attempted to generate `pavement`, and the image generation tool failed with a quota/capacity error: `image generation quota exceeded, try again later: transport error (ResourceExhausted, HTTP 429): You have exhausted your capacity on this model. Your quota will reset after 3h16m13s.`
+
+Because image generation is currently unavailable due to exhausted model quota, none of the requested images (`pavement.png`, `tiles.png`, `grass.png`, `window-home.png`, `window-office.png`, `shop-a.png`, `shop-b.png`, `mural-a.png`, `mural-b.png`, `mural-c.png`, `palm.png`, `leaves.png`, `bark.png`) could be generated.

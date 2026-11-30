@@ -1,0 +1,396 @@
+// Shiftlands: boot, the frame loop, input, camera, and the glue between the modules (see src/core/contract.ts).
+import * as THREE from 'three/webgpu';
+import { pass, screenUV, length, smoothstep, float } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { createTimeline, engine } from 'animejs';
+import { buildFleet } from './vehicles/fleet';
+import { Sim, setTerrain, type Input } from './vehicles/sim';
+import { Particles, makePlume, Wake } from './vehicles/fx';
+import { makeWhole, movingParts } from './vehicles/whole';
+import { createWorld } from './core/world-pick';
+import { createStore } from './missions/store';
+import { createMissions } from './missions';
+import { VARIANTS, createGarage, fleetSpec } from './garage';
+import * as UIModule from './ui';
+import { createAudio } from './audio';
+import { FORMS, type Form, type PlayerState, type Actions, type Collider } from './core/contract';
+
+engine.useDefaultMainLoop = false; // one clock: the render loop drives anime.js
+const q = new URLSearchParams(location.search);
+const $ = (id: string) => document.getElementById(id)!;
+const boot = (p: number, text: string) => { $('boot-bar').style.width = Math.round(p * 100) + '%'; $('boot-text').textContent = text; };
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const wrap = (a: number) => { a %= Math.PI * 2; return a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + Math.PI * 2 : a; };
+const dampf = (c: number, t: number, r: number, dt: number) => c + (t - c) * (1 - Math.exp(-r * dt));
+const dampAngle = (c: number, t: number, r: number, dt: number) => c + wrap(t - c) * (1 - Math.exp(-r * dt));
+const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+
+// ---------------- save first: it holds the seed of the world and the quality setting
+const stock = Object.fromEntries(FORMS.map(f => [f, VARIANTS.find(v => v.form === f && v.price === 0)!.id])) as Record<Form, string>;
+const store = createStore({ seed: +(q.get('seed') ?? Math.floor(Math.random() * 1e9)), equipped: stock, owned: Object.values(stock) });
+const profile = () => store.profile;
+
+// ---------------- renderer
+boot(0.05, 'Starting the renderer');
+const renderer = new THREE.WebGPURenderer({ antialias: !q.has('low') && profile().settings.quality !== 'low', forceWebGL: q.has('webgl'), powerPreference: 'high-performance', trackTimestamp: q.has('gpu') });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = +(q.get('exp') ?? 0.42);
+renderer.shadowMap.enabled = true;
+(renderer as any).highPrecision = true; // the world is endless: coordinates get large, and the terrain shader needs full float precision
+let pr = Math.min(devicePixelRatio, +(q.get('pr') ?? 1));
+renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+await renderer.init(); await nextFrame();
+// The world's detail is fixed when it is built. On integrated graphics and phones the full grid costs more than everything else
+// together (measured: 23-31 fps full against 42-51 fps low on an Intel UHD 620), so "auto" picks the light world there.
+const adapterInfo: any = await (navigator as any).gpu?.requestAdapter?.().then((a: any) => a?.info ?? null).catch(() => null);
+const gpuName = `${adapterInfo?.vendor ?? ''} ${adapterInfo?.architecture ?? ''} ${adapterInfo?.description ?? ''}`.toLowerCase();
+/** integrated and phone graphics: no shadow map at all. Switching it off mid-play stalls a frame for ~0.6 s while every material is rebuilt. */
+const gov = { calm: 0, downAt: 0, shadowBack: 0, floor: /intel|mali|adreno|powervr/.test(gpuName) || matchMedia('(pointer: coarse)').matches ? 2 : 0 };
+// Round 2 moved the ground's terrain maths into a compute pass on WebGPU: the full world now measures 40-54 fps on an Intel UHD 620
+// (was 23-31), close to the light one, so only phones, the WebGL2 fallback and machines that proved too slow get the light world.
+const weakGpu = matchMedia('(pointer: coarse)').matches || !(renderer as any).backend?.isWebGPUBackend || localStorage.getItem('shiftlands.lightworld') === '1'; void gpuName;
+const lowQ = q.has('low') || profile().settings.quality === 'low' || (profile().settings.quality === 'auto' && weakGpu && !q.has('full'));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.35, 60000);
+boot(0.15, 'Laying out the country');
+const world = createWorld(scene, { seed: profile().seed, low: lowQ });
+world.bakeEnv(renderer, scene); setTerrain(world);
+await nextFrame();
+
+boot(0.35, 'Building the vehicles');
+const fleet = buildFleet(fleetSpec(profile().equipped)); scene.add(fleet.group); // straight to the saved variants
+const sim = new Sim();
+const garage = createGarage(fleet, sim);
+for (const f of FORMS) sim.tune[f] = { ...garage.equipped(f).tune };
+await nextFrame();
+
+// While a vehicle is whole it is drawn as a handful of merged meshes; its pieces come back for a rebuild.
+const wholes = {} as Record<Form, ReturnType<typeof makeWhole>>;
+function rewhole(f: Form) {
+  const c = fleet.crafts[f], rest = new Sim(), moved = new Sim();
+  Object.assign(moved, { latG: 1.2, accel: 9, steer: 0.4, wheelSpin: 2.3, susp: [0.05, -0.04, 0.03, -0.02], landed: 0.6, speed: 40, plane: 0.8, pitch: 0.2, roll: 0.3, boost: 1, afloat: 1, vy: 3, alt: 20 });
+  const moving = movingParts(c.root, () => c.animate({ sim: rest, t: 0, throttle: 0, w: 1 }), () => c.animate({ sim: moved, t: 3.7, throttle: 1, w: 1 }));
+  wholes[f] = makeWhole(c.root, moving);
+}
+// the jet's burners: added after the merge so they stay their own meshes
+let plumes: ReturnType<typeof makePlume>[] = [];
+const burnLight = new THREE.PointLight(0xff8a3a, 0, 26, 1.6);
+function dressJet() { const j = fleet.crafts.jet; plumes = j.nozzles.map(n => { const p = makePlume(); n.add(p.group); return p; }); j.body.add(burnLight); burnLight.position.set(0, 0.6, -4.4); }
+for (const f of FORMS) rewhole(f); dressJet();
+// a swapped craft is a new object: merge it again, and give a new jet its burners
+fleet.onReplace(form => { rewhole(form); if (form === 'jet') dressJet(); warm = Math.max(warm, 2); });
+
+const dust = new Particles(scene, 600), sparks = new Particles(scene, 240, true), spray = new Particles(scene, 2000), wake = new Wake(scene, world.WATER + 0.035);
+// a soft dark patch under the vehicle stands in for the shadow map at the lower quality steps
+const blob = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d')!, g = x.createRadialGradient(64, 64, 6, 64, 64, 64);
+  g.addColorStop(0, 'rgba(0,0,0,0.62)'); g.addColorStop(0.55, 'rgba(0,0,0,0.3)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+  m.renderOrder = 1; m.rotation.order = 'YXZ'; m.visible = false; scene.add(m); return m;
+})();
+
+boot(0.5, 'Writing the missions');
+const missions = createMissions(scene, world, store);
+// ---------------- sound: synthesised, silent until the first key press or click (browsers require a gesture)
+const audio = createAudio();
+audio.setEnabled(profile().settings.sound !== false);
+store.onChange(p => audio.setEnabled(p.settings.sound !== false));
+missions.on(e => audio.event(e));
+for (const t of ['keydown', 'pointerdown'] as const) addEventListener(t, () => audio.resume(), { capture: true });
+
+// ---------------- the garage turntable: its own small scene, drawn instead of the world while the garage screen is up
+const stage = new THREE.Scene(), stageCam = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.2, 200), turn = new THREE.Group();
+{ stage.environment = scene.environment; stage.environmentIntensity = 1.6; stage.background = new THREE.Color(0x120d09);
+  const key = new THREE.DirectionalLight(0xffe2c4, 9); key.position.set(5, 7, 4); const rim = new THREE.DirectionalLight(0x9db8ff, 5); rim.position.set(-6, 3, -5); const fill = new THREE.DirectionalLight(0xfff0e0, 3.5); fill.position.set(-4, 5, 7); stage.add(fill);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(7, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1512, roughness: 0.35, metalness: 0.2 }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(4.9, 5.0, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff6a2a })); ring.position.y = 0.01;
+  stage.add(key, rim, new THREE.HemisphereLight(0xbfd0ff, 0x3a2a1c, 1.6), floor, ring, turn); }
+let shownPreview: string | null = null;
+
+// ---------------- rebuild choreography (anime.js timeline, seeked by the sim clock)
+const DUR = 2600, cine = { orbit: 0, slow: 0, energy: 0, punch: 0 };
+const tl = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+  .add(cine, { orbit: [{ to: 1, duration: 800, ease: 'inOutSine' }, { to: 1, duration: 800 }, { to: 0, duration: 1000, ease: 'inOutSine' }] }, 0)
+  .add(cine, { slow: [{ to: 1, duration: 600, ease: 'outQuad' }, { to: 1, duration: 1200 }, { to: 0, duration: 800, ease: 'inQuad' }] }, 0)
+  .add(cine, { energy: [{ to: 1, duration: 1300, ease: 'inOutSine' }, { to: 0, duration: 1300, ease: 'inOutSine' }] }, 0)
+  .add(cine, { punch: [{ to: 1, duration: 220, ease: 'outExpo' }, { to: 0, duration: 880, ease: 'inOutQuad' }] }, 1650);
+
+// ---------------- post: bloom + soft vignette
+let post: THREE.RenderPipeline | null = null;
+try {
+  const sp = pass(scene, camera); post = new THREE.RenderPipeline(renderer);
+  const vig = float(1).sub(smoothstep(float(0.55), float(1.5), length(screenUV.sub(0.5)).mul(2)).mul(0.55));
+  const glow = bloom(sp.min(float(6)), 0.16, 0.45, 1.9); glow.setResolutionScale(0.3); // threshold 1.9: the sun, lamps and glints bloom; sunlit walls do not haze over
+  post.outputNode = sp.add(glow).mul(vig);
+} catch (e) { console.warn('post off', e); }
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = stageCam.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); stageCam.updateProjectionMatrix(); });
+
+// ---------------- game state and what the UI may do
+type CamMode = 'chase' | 'hood' | 'far';
+const st = { paused: false, camMode: 'chase' as CamMode, playing: false, since: 0, dist: 0, air: 0 };
+const frame = { last: performance.now(), acc: 0, n: 0, ms: 16, fps: 60, time: 0, real: 0, level: 0, nopost: false, hold: false, cpu: { sim: 0, missions: 0, world: 0, ui: 0, tick: 0, draw: 0 } };
+const lap = (key: keyof typeof frame.cpu, t0: number) => { const t = performance.now(); frame.cpu[key] += (t - t0 - frame.cpu[key]) * 0.05; return t; }; // smoothed main-thread time per part, for scripts/perf.mjs
+const spawn = profile().last ?? world.spawn();
+function placeAt(x: number, z: number, yaw: number, form?: Form) {
+  if (form === 'car' || form === 'bike') sim.land = form;
+  sim.reset(x, z, yaw);
+  if (form === 'jet') { sim.form = sim.to = 'jet'; sim.pos.y = world.heightAt(x, z) + 60; sim.grounded = false; sim.speed = 80; }
+  cam.yaw = yaw; cam.pitch = 0; look.yaw = look.pitch = 0;
+}
+function setForm(f: Form) {
+  sim.hold = false;
+  if (f === 'jet') { if (sim.goal !== 'jet') sim.want('jet'); return; }
+  const wet = world.depthAt(sim.pos.x, sim.pos.z) > 0.32;
+  if (f === 'boat') { if (wet && sim.goal !== 'boat') sim.want('boat'); return; } // no boats on land
+  sim.land = f; if (!wet) sim.want(f); else if (sim.goal === 'jet') sim.want('boat'); // over water the wheels wait for the shore
+}
+let reloading = false;
+const actions: Actions = {
+  play() { if (reloading) return; st.playing = true; st.paused = false; ui.show('play'); },
+  pause(on) { st.paused = on; },
+  setForm,
+  equip(id) { const v = VARIANTS.find(x => x.id === id); if (!v || !profile().owned.includes(id)) return; garage.equip(id); store.patch({ equipped: { ...profile().equipped, [v.form]: id } }); },
+  buy(id) { const v = VARIANTS.find(x => x.id === id); if (!v || profile().owned.includes(id) || profile().level < v.level || !store.spend(v.price)) return false; store.own(id); actions.equip(id); return true; },
+  startMission(id) { missions.start(id); },
+  abandonMission() { missions.abandon(); },
+  travel(x, z) { const h = world.nearestRoad(x, z); placeAt(h.x, h.z, h.yaw, sim.land); st.playing = true; st.paused = false; ui.show('play'); },
+  setCamera(m) { st.camMode = m; },
+  setQuality(qv) { store.patch({ settings: { ...profile().settings, quality: qv } }); if (qv === 'high') setLevel(0); else if (qv === 'low') setLevel(4); },
+  reset() { const h = world.nearestRoad(sim.pos.x, sim.pos.z); placeAt(h.x, h.z, h.yaw, sim.land); },
+  // a new seed is a new country, so the page starts again; the flag makes it go straight into play
+  newGame(seed) { store.reset(); store.patch({ seed }); store.save(); sessionStorage.setItem('shiftlands.autoplay', '1'); reloading = true; location.href = location.pathname; },
+};
+boot(0.6, 'Drawing the instruments');
+const ui = UIModule.createUI($('ui'), { world, missions, store, garage, variants: VARIANTS, actions });
+(UIModule as any).onUiSound?.((k: 'move' | 'select' | 'back' | 'deny' | 'buy') => audio.ui(k));
+const touchInput: (() => { throttle: number; steer: number; pitch: number; boost: boolean; brake: number } | null) | undefined = (UIModule as any).touchInput;
+
+// ---------------- input
+const keys = new Set<string>(); let override: Partial<Input> | null = null;
+const look = { yaw: 0, pitch: 0, drag: false, idle: 9 };
+const cam = { yaw: spawn.yaw, pitch: 0, dist: 7.5, h: 2.1, fov: 58 };
+const k = (...c: string[]) => c.some(x => keys.has(x)) ? 1 : 0;
+function input(): Input {
+  if (!st.playing || st.paused || ui.capturing) return { throttle: 0, steer: 0, pitch: 0, boost: false, brake: false };
+  const pad = navigator.getGamepads?.()[0], inv = profile().settings.invertY ? -1 : 1;
+  const i: Input = { throttle: k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), steer: k('KeyA', 'ArrowLeft') - k('KeyD', 'ArrowRight'), pitch: (k('KeyS', 'ArrowDown') - k('KeyW', 'ArrowUp')) * inv, boost: !!k('ShiftLeft', 'ShiftRight'), brake: !!k('ControlLeft', 'KeyX') };
+  if (pad) { const dz = (x: number) => Math.abs(x) < 0.12 ? 0 : x; i.steer ||= -dz(pad.axes[0]); i.pitch ||= dz(pad.axes[1]) * inv; i.throttle ||= (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0); i.boost ||= !!pad.buttons[0]?.pressed; }
+  const t = touchInput?.(); if (t) { i.throttle = (t.throttle ?? 0) - (t.brake ? 1 : 0) * (sim.s > 0.5 ? 0 : 1); i.steer = -(t.steer ?? 0); i.pitch = (t.pitch ?? 0) * inv; i.boost = !!t.boost; i.brake = !!t.brake && sim.s > 0.5; } // the UI's pad: right is positive there, left here
+  return override ? { ...i, ...override } : i;
+}
+addEventListener('keydown', e => {
+  if (e.repeat || e.metaKey || e.altKey || !st.playing || st.paused || ui.capturing) return;
+  keys.add(e.code);
+  const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (digit >= 0) setForm(FORMS[digit]);
+  if (e.code === 'KeyF' || e.code === 'Space') { e.preventDefault(); sim.hold = false; sim.toggle(); }
+  if (e.code === 'KeyC') st.camMode = st.camMode === 'chase' ? 'far' : st.camMode === 'far' ? 'hood' : 'chase';
+  if (e.code === 'KeyR') actions.reset();
+  // Esc, M and Enter belong to the UI
+});
+addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+renderer.domElement.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { look.drag = true; renderer.domElement.setPointerCapture(e.pointerId); } });
+addEventListener('pointerup', () => { look.drag = false; look.idle = 0; });
+addEventListener('pointermove', e => { if (look.drag) { look.yaw -= e.movementX * 0.005; look.pitch = clamp(look.pitch + e.movementY * 0.004, -0.25, 0.9); } });
+
+// ---------------- frame
+const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3(), E = new THREE.Euler(0, 0, 0, 'YXZ'), Qv = new THREE.Quaternion(), Qt = new THREE.Quaternion();
+const FLIP = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.PI);
+const SEAT: Record<Form, [number, number, number]> = { car: [0, 1.16, 0.62], bike: [0, 1.36, 0.1], boat: [0, 1.95, -0.55], jet: [0, 1.32, 2.5] };
+const SAND = [0.82, 0.62, 0.42], FOAM = [2.3, 2.15, 1.95], MIST = [1.3, 1.22, 1.1];
+const player: PlayerState = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, form: 'car', busy: false, alt: 0, grounded: true, onWater: false, onRoad: true, boosting: false };
+let solids: Collider[] = [], solidsAt = new THREE.Vector3(1e9, 0, 1e9), readThrottle = 0;
+const surface = (x: number, z: number) => Math.max(world.heightAt(x, z), world.WATER);
+
+function tick(dtReal: number) {
+  frame.real += dtReal;
+  const live = st.playing && !st.paused && ui.screen === 'play';
+  sim.advance(live ? dtReal : 0);
+  const busy = sim.busy, jetT = busy && (sim.form === 'jet' || sim.to === 'jet'), amp = jetT ? 1 : 0.5;
+  tl.seek((busy ? sim.p : 0) * DUR);
+  const orbit = cine.orbit * amp * (sim.to === 'jet' || sim.to === 'boat' ? 1 : -1), wheels = sim.w('car') + sim.k;
+  const dt = live ? dtReal * (1 - 0.5 * cine.slow * amp) : 0;
+  const inp = input(); readThrottle = inp.throttle;
+  const fwd = T1.set(Math.sin(sim.yaw), 0, Math.cos(sim.yaw));
+  if (dt > 1e-5) {
+    const px = sim.pos.x, pz = sim.pos.z;
+    const c0 = performance.now(); sim.step(dt, inp); frame.time += dt; lap('sim', c0);
+    // ---- what is solid: faces too steep to climb, buildings and rock
+    if (sim.s < 0.3 && !sim.onWater) {
+      const x = sim.pos.x, z = sim.pos.z, h = world.heightAt(x, z), slope = Math.hypot(world.heightAt(x + 1, z) - world.heightAt(x - 1, z), world.heightAt(x, z + 1) - world.heightAt(x, z - 1)) / 2;
+      if (slope > 1.25 && h > world.heightAt(px, pz) - 0.01 && sim.pos.y < h + 1.5) { sim.pos.x = px; sim.pos.z = pz; sim.speed *= -0.2; }
+    }
+    if (solidsAt.distanceToSquared(sim.pos) > 20 * 20) { solids = world.solidsNear(sim.pos.x, sim.pos.z, 70); solidsAt.copy(sim.pos); }
+    for (const c of solids) {
+      const dx = sim.pos.x - c.x, dz = sim.pos.z - c.z, d2 = dx * dx + dz * dz;
+      if (d2 < c.r * c.r && sim.pos.y < c.top) { const d = Math.sqrt(d2) || 1; sim.pos.x = c.x + dx / d * c.r; sim.pos.z = c.z + dz / d * c.r; sim.speed *= Math.exp(-4 * dt); }
+    }
+  }
+  Object.assign(player, { x: sim.pos.x, y: sim.pos.y, z: sim.pos.z, yaw: sim.yaw, pitch: sim.pitch, roll: sim.roll, speed: sim.speed, form: busy && sim.p > 0.5 ? sim.to : sim.form, busy, alt: sim.pos.y - surface(sim.pos.x, sim.pos.z), grounded: sim.grounded, onWater: sim.onWater, onRoad: sim.onRoad, boosting: sim.boost > 0.5 });
+  if (live) {
+    const c0 = performance.now(); missions.update(dt, player); lap('missions', c0);
+    // the missions module keeps the record (distance, top speed, last position) in the save
+  }
+
+  fleet.place(sim.pos, sim.pitch, sim.yaw, sim.roll); fleet.animate({ sim, t: frame.time, throttle: inp.throttle }); fleet.show(sim.form, sim.to, sim.p);
+  for (const f of FORMS) { const r = fleet.crafts[f].root; if (r.visible !== (r.parent === fleet.group)) { if (r.visible) fleet.group.add(r); else fleet.group.remove(r); } }
+  for (const f of FORMS) wholes[f].set(warm > 0 ? warm % 2 === 0 : !(busy && (f === sim.form || f === sim.to)));
+
+  // ---- glow, burners
+  const fly = clamp((sim.s - 0.1) / 0.8, 0, 1), power = fly * (0.55 + 0.45 * sim.boost) + (sim.dir > 0 ? 0.25 * Math.sin(Math.PI * sim.s) : 0);
+  fleet.glow.energy = cine.energy; fleet.glow.burner = Math.min(1, power * 1.1); fleet.applyGlow();
+  plumes.forEach(p => p.set(Math.min(1, power), sim.boost)); burnLight.intensity = power * (60 + 160 * sim.boost);
+
+  // ---- particles
+  if (dt > 1e-5) {
+    const wspd = Math.abs(sim.speed);
+    if (sim.grounded && !sim.onWater && wspd > 3 && wheels > 0.8) {
+      const rate = Math.min(1, wspd / 45) * (sim.onRoad ? 0.3 : 1);
+      for (const w of fleet.crafts[sim.k > 0.5 ? 'bike' : 'car'].rear) if (Math.random() < rate * dt * 70) {
+        w.getWorldPosition(T2); T2.y -= 0.28; T3.copy(fwd).multiplyScalar(-sim.speed * 0.12); T3.x += (Math.random() - 0.5) * 2.2; T3.y += 0.6 + Math.random() * 1.6; T3.z += (Math.random() - 0.5) * 2.2;
+        dust.emit(T2, T3, { size: 0.5 + Math.random() * 0.5, grow: sim.onRoad ? 2.2 : 3.6, life: 1.4 + Math.random() * 1.2, alpha: sim.onRoad ? 0.1 : 0.24, color: SAND, drag: 1.1 });
+      }
+    }
+    if (sim.s > 0.05 && sim.alt < 16) { // downwash kicks dust (or mist) off the surface
+      const n = (1 - sim.alt / 16) * (0.4 + power) * dt * 110, col = sim.depth > 0 ? MIST : SAND;
+      for (let i = 0; i < n; i++) if (Math.random() < n) {
+        const a = Math.random() * 6.28, r = 1 + Math.random() * 3.5; T2.copy(sim.pos).addScaledVector(fwd, -3 - Math.random() * 6); T2.x += Math.cos(a) * r; T2.z += Math.sin(a) * r; T2.y = surface(T2.x, T2.z) + 0.2;
+        T3.set(Math.cos(a) * 5, 1.5 + Math.random() * 3, Math.sin(a) * 5).addScaledVector(fwd, sim.speed * 0.2);
+        dust.emit(T2, T3, { size: 0.8 + Math.random(), grow: 5, life: 1.6 + Math.random() * 1.4, alpha: 0.2, color: col, drag: 1.3 });
+      }
+    }
+    if (sim.landed > 0.5) for (let i = 0; i < (sim.onWater ? 14 : 6); i++) {
+      const a = Math.random() * 6.28; T2.copy(sim.pos); T2.y += 0.2;
+      if (sim.onWater) { T3.set(Math.cos(a) * 6, 5 + Math.random() * 7, Math.sin(a) * 6).addScaledVector(fwd, sim.speed * 0.5); spray.emit(T2, T3, { size: 0.25 + Math.random() * 0.3, grow: 1.5, life: 1.2, alpha: 0.6, color: FOAM, drag: 0.6, g: 12 }); }
+      else { T3.set(Math.cos(a) * 7, 1 + Math.random() * 2, Math.sin(a) * 7).addScaledVector(fwd, sim.speed * 0.4); dust.emit(T2, T3, { size: 1, grow: 5, life: 1.8, alpha: 0.3, color: SAND, drag: 1.6 }); }
+    }
+    const sternX = sim.pos.x - fwd.x * 2.8, sternZ = sim.pos.z - fwd.z * 2.8;
+    if (sim.onWater && sim.grounded && wspd > 3) { // bow spray off both sides and a rooster tail
+      const rate = Math.min(1, wspd / 35), rx = Math.cos(sim.yaw), rz = -Math.sin(sim.yaw), bowAt = 2.3 - 2.2 * sim.plane;
+      for (const side of [-1, 1]) for (let i = 0; i < 7; i++) if (Math.random() < rate * dt * 110) {
+        const along = bowAt - Math.random() * 2.2;
+        T2.set(sim.pos.x + fwd.x * along + rx * side, world.WATER + 0.05, sim.pos.z + fwd.z * along + rz * side);
+        T3.set(rx * side * (2.5 + wspd * 0.11) * (0.6 + Math.random() * 0.8), 1.2 + wspd * 0.075 * Math.random(), rz * side * (2.5 + wspd * 0.11) * (0.6 + Math.random() * 0.8)).addScaledVector(fwd, sim.speed * 0.72);
+        spray.emit(T2, T3, { size: 0.05 + Math.random() * 0.1, grow: 0.55, life: 0.45 + Math.random() * 0.55, alpha: 0.3, color: FOAM, drag: 0.9, g: 9 });
+      }
+      const jets = Math.max(0, readThrottle) * (0.5 + sim.boost) * sim.b;
+      if (jets > 0.05) for (const n of fleet.crafts.boat.nozzles) for (let i = 0; i < 4; i++) if (Math.random() < jets * dt * 90) {
+        n.getWorldPosition(T2); T2.y = world.WATER + 0.05;
+        T3.copy(fwd).multiplyScalar(sim.speed * 0.55 - 7 - sim.boost * 6); T3.y = 2.2 + Math.random() * 2.5 + sim.boost * 3; T3.x += (Math.random() - 0.5) * 1.6; T3.z += (Math.random() - 0.5) * 1.6;
+        spray.emit(T2, T3, { size: 0.06 + Math.random() * 0.08, grow: 0.8, life: 0.6 + Math.random() * 0.5, alpha: 0.3, color: FOAM, drag: 0.5, g: 11 });
+      }
+    }
+    wake.update(dt, sternX, sternZ, sim.yaw, sim.onWater && sim.grounded ? Math.min(1, wspd / 14) * (0.35 + 0.65 * sim.b) : 0, sim.speed);
+    if (sim.s >= 1 && (Math.abs(sim.latG) > 1.6 || sim.boost > 0.6)) for (const w of fleet.crafts.jet.tips) { w.getWorldPosition(T2); T3.set(0, 0, 0); dust.emit(T2, T3, { size: 0.16, grow: 0.5, life: 0.7, alpha: 0.2, color: [1, 0.96, 0.9], drag: 0.2 }); }
+    if (busy && sim.p > 0.12 && sim.p < 0.88) { // sparks while the parts are in the air
+      const n = Math.sin(Math.PI * sim.p) * dt * 220;
+      for (let i = 0; i < n; i++) if (Math.random() < n) {
+        T2.copy(sim.pos).add(T3.set((Math.random() - 0.5) * 3.4, 0.2 + Math.random() * 1.8, (Math.random() - 0.5) * 6).applyAxisAngle(THREE.Object3D.DEFAULT_UP, sim.yaw));
+        T3.set((Math.random() - 0.5) * 7, Math.random() * 4, (Math.random() - 0.5) * 7).addScaledVector(fwd, sim.speed * 0.9);
+        sparks.emit(T2, T3, { size: 0.06, grow: -0.05, life: 0.35 + Math.random() * 0.45, alpha: 1, color: [3, 1.1, 0.3], drag: 1.2 });
+      }
+    }
+    dust.update(dt); sparks.update(dt); spray.update(dt);
+  }
+
+  // ---- camera: on the title screen it circles the vehicle; in play it chases, lagging in angle only
+  const jet = clamp((sim.s - 0.3) / 0.6, 0, 1), sp = Math.abs(sim.speed), co = cine.orbit * amp, idle = !st.playing ? 1 : 0, far = st.camMode === 'far' ? 1 : 0;
+  look.idle += dtReal; if (!look.drag && look.idle > 1.2) { look.yaw = dampf(look.yaw, 0, 2.5, dtReal); look.pitch = dampf(look.pitch, 0, 2.5, dtReal); }
+  cam.yaw = dampAngle(cam.yaw, sim.yaw, sim.s >= 1 ? 2.6 : 4.2, dtReal); cam.pitch = dampf(cam.pitch, sim.pitch * jet, 2.4, dtReal);
+  cam.dist = dampf(cam.dist, 6.4 + jet * 5.2 + sim.b * 2.6 - sim.k * 1.9 + sp * 0.012 + co * 2.6 + far * 9 + idle * 3, 3, dtReal); cam.h = dampf(cam.h, 1.7 + jet * 1.3 + sim.b * 0.7 - sim.k * 0.2 + co * 0.5 + far * 4, 3, dtReal);
+  cam.fov = dampf(cam.fov, 54 + Math.min(26, sp * 0.16) + sim.boost * 7 + cine.punch * 9 - idle * 10, 4, dtReal);
+  const a = cam.yaw + look.yaw + orbit * 1.05 + idle * (2.4 + frame.real * 0.07), el = look.pitch + 0.02 - cam.pitch * 0.75 + far * 0.12, cd = Math.cos(el) * cam.dist;
+  camera.position.set(sim.pos.x - Math.sin(a) * cd, sim.pos.y + cam.h + Math.sin(el) * cam.dist, sim.pos.z - Math.cos(a) * cd);
+  const shake = live ? (sp / 190) ** 2 * 0.05 + sim.landed * 0.12 + cine.punch * 0.05 : 0;
+  camera.position.x += Math.sin(frame.time * 53) * shake; camera.position.y += Math.sin(frame.time * 67 + 1) * shake;
+  camera.position.y = Math.max(camera.position.y, surface(camera.position.x, camera.position.z) + 0.55);
+  T2.copy(sim.pos).addScaledVector(fwd, 2.5 * (1 - co) * (1 - idle)); T2.y += 0.95 + jet * 0.5 + Math.sin(sim.pitch) * 6 * jet;
+  camera.up.set(0, 1, 0); camera.lookAt(T2); camera.rotation.z += -sim.roll * 0.25 * jet;
+  let fov = cam.fov;
+  if (st.camMode === 'hood' && st.playing) { // the eyes ride with the vehicle
+    const cur = fleet.crafts[sim.p > 0.5 ? sim.to : sim.form];
+    E.set(-sim.pitch + cur.body.rotation.x * 0.6, sim.yaw, sim.roll + cur.body.rotation.z * 0.8); Qv.setFromEuler(E);
+    T3.set(0, 0, 0); for (const f of FORMS) { const w = sim.w(f); if (w > 0) { T3.x += SEAT[f][0] * w; T3.y += SEAT[f][1] * w; T3.z += SEAT[f][2] * w; } }
+    camera.position.copy(T3.applyQuaternion(Qv).add(sim.pos)); E.set(-look.pitch * 0.8, look.yaw, 0); camera.quaternion.copy(Qv.multiply(FLIP).multiply(Qt.setFromEuler(E)));
+    fov = 66 + Math.min(18, sp * 0.1) + sim.boost * 6;
+  }
+  if (Math.abs(camera.fov - fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
+
+  blob.visible = !world.sun.castShadow || warm > 0;
+  if (blob.visible) {
+    const len = 4.6 + sim.s * 9 + sim.b * 2 - sim.k * 1.8, wid = 2.3 + sim.s * 8 + sim.b * 0.6 - sim.k * 1.3, up = clamp(1 - sim.alt / 60, 0, 1), sh = Math.hypot(world.sunDir.x, world.sunDir.z) || 1, ox = -world.sunDir.x / sh * (1.1 + sim.alt * 0.35), oz = -world.sunDir.z / sh * (1.1 + sim.alt * 0.35);
+    blob.position.set(sim.pos.x + ox, surface(sim.pos.x + ox, sim.pos.z + oz) + 0.06, sim.pos.z + oz); blob.rotation.set(sim.grounded ? -sim.pitch : 0, sim.yaw, sim.grounded ? sim.roll : 0); blob.scale.set(wid * 1.9, 1, len * 1.55);
+    (blob.material as THREE.MeshBasicMaterial).opacity = up * up;
+  }
+  let c1 = performance.now(); world.update(sim.pos, dtReal, warm > 0); c1 = lap('world', c1);
+  ui.update(dtReal, player, frame.fps); lap('ui', c1);
+  audio.update(dtReal, player, { throttle: readThrottle, rebuild: busy ? sim.p : 0, paused: !live });
+}
+
+/** quality steps, cheapest loss first: 0 full, 1 lower resolution, 2 a soft patch instead of the shadow map, 3 no bloom, 4 lowest resolution */
+function setLevel(lv: number) { frame.level = lv; document.documentElement.classList.toggle('lite', lv >= 3); // the glass blur behind panels goes with the bloom
+  const top = Math.min(devicePixelRatio, 1.25); pr = Math.min(top, [top, 0.8, 0.8, 0.8, 0.62][lv]); renderer.setPixelRatio(pr); world.sun.castShadow = lv < 2; frame.nopost = lv >= 3; }
+if (q.has('q')) setLevel(clamp(+q.get('q')!, 0, 4)); else if (q.has('low') || profile().settings.quality === 'low') setLevel(4); else if (lowQ || gov.floor) setLevel(2); // the light world and integrated graphics start mid-way (no shadow map) and the governor takes it from there
+
+// Warm-up: everything is drawn once behind the loading screen, then we wait for the GPU, so nothing compiles mid-drive.
+let warm = 6, gpuReady = false, slow = 0;
+const gpu = { frames: 0, busy: false, all: [] as number[] };
+placeAt(spawn.x, spawn.z, spawn.yaw, profile().last?.form);
+boot(0.75, 'Compiling the world');
+renderer.setAnimationLoop(now => {
+  const dt = clamp((now - frame.last) / 1000, 0, 0.05); frame.last = now; engine.update();
+  let c2 = performance.now(); if (dt > 0) tick(dt); c2 = lap('tick', c2);
+  if (warm > 0) { warm--; for (const c of Object.values(fleet.crafts)) { c.root.visible = true; fleet.group.add(c.root); }
+    // the mission beacons, rings, gates and buoys: draw each once now, so the first offer does not compile a pipeline mid-drive
+    for (const o of missions.group.children as THREE.InstancedMesh[]) { if (warm > 0 && o.isInstancedMesh && o.count === 0) { o.count = 1; o.visible = true; o.userData.warm = 1; } else if (warm === 0 && o.userData.warm) { o.count = 0; o.visible = false; delete o.userData.warm; } }
+    if (warm === 0 && !gpuReady) { const dev = (renderer as any).backend?.device; (dev ? dev.queue.onSubmittedWorkDone() : Promise.resolve()).then(() => requestAnimationFrame(() => requestAnimationFrame(ready))); } }
+  if (ui.screen === 'garage' && gpuReady) { // the turntable
+    if (ui.previewId !== shownPreview) { shownPreview = ui.previewId; turn.clear(); if (shownPreview) turn.add(garage.preview(shownPreview)); }
+    turn.rotation.y += dt * 0.35; const wide = innerWidth > innerHeight; stageCam.position.set(wide ? 8.2 : 12.5, 2.6, wide ? 8.2 : 12.5); stageCam.lookAt(0, wide ? -0.7 : 0.2, 0); // the cards sit along the bottom, so the vehicle rides high in the frame
+    renderer.render(stage, stageCam);
+  } else { if (shownPreview) { shownPreview = null; turn.clear(); garage.clearPreview(); } // leaving the garage frees the preview
+    if (post && !frame.nopost) post.render(); else renderer.render(scene, camera); }
+  lap('draw', c2);
+  if (q.has('gpu')) { // GPU time per frame (timestamp queries), free of vsync. A resolve covers every frame since the one before it.
+    gpu.frames++;
+    if (!gpu.busy) { gpu.busy = true; const n = gpu.frames; gpu.frames = 0; renderer.resolveTimestampsAsync('render').then(v => { gpu.busy = false; if (v && v > 0 && n > 0) gpu.all.push(v / n); }); }
+  }
+  // governor: when frames run long, step the quality down; take it back when there is room
+  frame.acc += dt; if (++frame.n === 60) {
+    frame.ms = frame.acc / 60 * 1000; frame.fps = 1000 / Math.max(1, frame.ms); frame.acc = 0; frame.n = 0;
+    if (gpuReady && !q.has('pr') && !q.has('q') && profile().settings.quality === 'auto' && ui.screen === 'play') {
+      // down at once when slow; up only after three calm seconds and ten since the last step down. Shadows coming back recompile
+      // every material (a few hundred ms), so they come back at most once a session.
+      if (frame.ms > 24 && frame.level < 4) { setLevel(frame.level + 1); gov.calm = 0; gov.downAt = now; }
+      else if (frame.ms < 14.5 && frame.level > gov.floor) {
+        if (++gov.calm >= 3 && now - gov.downAt > 10000 && !(frame.level === 2 && gov.shadowBack >= 1)) { if (frame.level === 2) gov.shadowBack++; setLevel(frame.level - 1); gov.calm = 0; }
+      } else gov.calm = 0;
+      if (!lowQ && frame.level === 4 && frame.ms > 27 && ++slow > 12) localStorage.setItem('shiftlands.lightworld', '1');
+    }
+  }
+});
+function ready() {
+  gpuReady = true; frame.last = performance.now(); boot(1, 'Ready');
+  $('boot').classList.add('gone'); setTimeout(() => { $('boot').style.display = 'none'; }, 700);
+  ui.show('title'); if (q.has('go') || sessionStorage.getItem('shiftlands.autoplay')) { sessionStorage.removeItem('shiftlands.autoplay'); actions.play(); }
+}
+addEventListener('pagehide', () => store.save());
+
+// ---------------- test hooks (scripts/shot.mjs)
+(window as any).__m = {
+  audio, gpu, gpuName, lowQ, sim, fleet, world, missions, store, garage, ui, camera, renderer, scene, frame, st, look, actions, player, get ready() { return gpuReady; },
+  set(o: any) {
+    if (o.play) actions.play();
+    if (o.at) placeAt(o.at[0], o.at[1], o.at[2] ?? 0, o.at[3]);
+    if (o.travel) actions.travel(o.travel[0], o.travel[1]);
+    if (o.form) setForm(o.form);
+    if (o.screen) ui.show(o.screen);
+    if (o.cam) st.camMode = o.cam;
+    if (o.alt !== undefined) { sim.pos.y = world.heightAt(sim.pos.x, sim.pos.z) + o.alt; sim.grounded = false; sim.vy = 0; }
+    for (const key of ['speed', 'yaw', 'pitch', 'roll'] as const) if (o[key] !== undefined) sim[key] = o[key];
+    if (o.look) { look.yaw = o.look[0]; look.pitch = o.look[1]; look.drag = true; }
+    if (o.input !== undefined) override = o.input;
+    if (o.hold !== undefined) frame.hold = o.hold;
+    if (o.step) for (let i = 0; i < o.step; i++) tick(1 / 60);
+  },
+};

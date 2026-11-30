@@ -1,0 +1,17 @@
+﻿Starting texture generation with `pavement` to verify the image generator output format before generating the remaining 12 textures.
+Saved image files:
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\pavement_1795974355616.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/pavement_1795974355616.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\tiles_1795974418320.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/tiles_1795974418320.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\grass_1795974412581.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/grass_1795974412581.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\window_home_1795974402811.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/window_home_1795974402811.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\window_office_1795974402875.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/window_office_1795974402875.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\shop_a_1795974404145.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/shop_a_1795974404145.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\shop_b_1795974424198.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/shop_b_1795974424198.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\mural_a_1795974419170.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/mural_a_1795974419170.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\dc7f4dc2-9405-4cb4-90dd-01e9676b0c16\mural_b_1795974423983.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/dc7f4dc2-9405-4cb4-90dd-01e9676b0c16/mural_b_1795974423983.jpg)
+
+Images that could not be made (all 4 failed with HTTP 429 `RESOURCE_EXHAUSTED` — image-generation model quota/capacity exhausted, quota reset reported as ~4h 21m):
+- `mural-c`: HTTP 429 `RESOURCE_EXHAUSTED` (image generation quota/capacity exhausted)
+- `palm`: HTTP 429 `RESOURCE_EXHAUSTED` (image generation quota/capacity exhausted)
+- `leaves`: HTTP 429 `RESOURCE_EXHAUSTED` (image generation quota/capacity exhausted)
+- `bark`: HTTP 429 `RESOURCE_EXHAUSTED` (image generation quota/capacity exhausted)

@@ -1,0 +1,424 @@
+# Shiftlands
+
+An original open-world driving game for the browser: one vehicle that rebuilds itself as a car, a bike, a boat or a jet,
+an endless procedural country, and missions that never run out. Plan and module contract: `PLAN.md`, `src/core/contract.ts`.
+
+## Run
+```
+npm install
+npm run dev        # http://localhost:5230
+npm run build      # type-check and production build into dist/ (3.5 MB with textures)
+npm run preview    # serve dist/ at http://localhost:5240
+```
+
+## Hosting (GitHub Pages)
+`.github/workflows/pages.yml` builds the game and publishes `dist/` to GitHub Pages on every push to `main` (or by
+hand: Actions tab, "Deploy to GitHub Pages", Run workflow). The build uses a relative base (`vite.config.ts`), so it
+works at `https://<user>.github.io/<repo>/` with no repo name in the config. One-time setup: repo Settings, Pages,
+Source "GitHub Actions". Pages needs a public repo on the free plan (a private repo needs GitHub Pro or higher; the
+site itself is public either way). WebGPU needs HTTPS, which Pages serves. Test a build under a sub-path before
+pushing: `npm run build`, then `npx vite preview --base /shiftlands-game/` (in Git Bash prefix `MSYS_NO_PATHCONV=1`).
+
+## Play
+W A S D drive / fly · Shift boost · 1 car, 2 bike, 3 boat, 4 jet · F take off / land · Enter start a mission ·
+M big map (click a found town, dock or airstrip to travel) · J journal · C camera · R recover · Esc pause.
+Progress is saved in the browser (localStorage).
+
+## What is in it
+- **World** (`src/city`, since round 9): an endless city at dusk, from a seed: a dense street grid with avenues and
+  highways, downtown towers, mid-rise blocks, homes, industry and a port, parks, the coast, hill districts, airports,
+  landmarks. No terrain, road or building meshes are stored per place: flat grids follow the camera and are displaced
+  on the GPU by the same height function the physics uses, the road plan is painted by the ground shader, and every
+  building is an instanced box drawn by one facade shader. The old wild country (`src/world`) is still there: `?world=wild`.
+- **Missions** (`src/missions`): eight kinds (delivery, race, time trial, air rings, boat slalom, explore, stunt,
+  multi-vehicle), generated for ever from the places near the player; cash, XP, levels, discoveries, save.
+- **Garage** (`src/garage`, `src/vehicles`): 16 variants, four per vehicle type, each with its own livery, shape and tuning.
+- **UI** (`src/ui`): title, garage, HUD with a rotating minimap (bottom-right), big map with fast travel, pause, settings,
+  onboarding, touch controls.
+- **Art** (`public/img`, sources in `docs/img-src`): generated with Gemini through the Antigravity CLI.
+
+## Who built what
+Orchestrated by Claude (scaffold, contract, `src/main.ts`, integration, testing). World and garage by Opus subagents,
+missions and UI by Sonnet subagents, images by Gemini. Each agent's own test page is kept: `world-test.html`,
+`missions-test.html`, `ui-test.html`, `garage-test.html`.
+
+## Tested (2026-11-13, this laptop: i5-8265U, Intel UHD 620; Chrome uses the Intel graphics)
+- Headless run of the real game: title, play, a mission from offer to result (time trial: 3 stars, reward paid), picking
+  up air-ring, explore and stunt missions, boat on water, jet, buying and equipping a variant, pause, big map, save.
+- Phone-size layout (390 x 844) and the WebGL2 fallback (`?webgl`) both render.
+- Frame rate in a visible Chrome window at 1280 x 720, default settings: 39 to 48 fps (town 40, road 40, bike 48,
+  boat 46, jet 39 to 41). That is with the light world, which "auto" picks on integrated graphics; the full-detail world
+  measured 23 to 31 fps here. Load to ready: about 17 s.
+- Not tested: a person playing it, a phone, a gamepad, boat-slalom and multi missions end to end in the real world
+  (they complete in the missions agent's stand-in world), touch controls with real touches.
+
+## Round 2 (2026-11-17)
+- World (Opus): the ground's terrain maths moved into a WebGPU compute pass, run only when a grid level moves; smoother
+  trees, gable roofs, more lit windows, calmer sky and fog, warmer desert. Full world in a visible window on the Intel
+  UHD 620: 40 to 54 fps (was 23 to 31), so it is now the default on WebGPU. Light world (phones, WebGL2): 44 to 60 fps.
+- Missions (Sonnet): seven of eight kinds completed in the real world, five by real driving, sailing or flying
+  (time trial, race, delivery, boat slalom, air rings); stunt, explore and multi by script or teleport. Fairer clocks,
+  rings that clear terrain, reachable stunt targets.
+- UI (Sonnet): phone layout, fast-filling map tiles, map labels without overlap, touch controls (`?touch=1`), sound hooks and setting, garage cards.
+- Audio (Sonnet): synthesised engines, water, wind, rebuild, stingers and interface sounds (`src/audio`); nobody has listened to it yet.
+  Listen by hand at `audio-test.html`.
+
+## Round 3 (2026-11-18)
+- World: the road step at T-junctions is gone (CPU and GPU heights checked at 14 junctions, max GPU/CPU difference 0.9 mm);
+  town and landmark set-up and prop streaming spread over frames. Update at car speed meets its budget; at jet speed it
+  was 0.81 ms mean / 4.5 ms worst on a busy machine (targets 0.5 / 3).
+- Missions: offer generation spread over frames (worst frame 5 to 9 ms, down from 22 to 58 ms; target 3 not met);
+  explore checkpoints moved onto land; no starts or checkpoints inside buildings; better titles; multi missions more common.
+- Audio: the bike's clicks were the master compressor (fixed); engines and wind retuned to the game's real top speeds;
+  the game's own sound engine confirmed running in the live game at about 0.02 ms a frame.
+- Frame rate, visible window, Intel UHD 620, 1280 x 720, defaults (full world): 43 to 55 fps; load to ready 5.5 s.
+- Served for other machines: `npm run dev` on port 5230 (reloads while editing), `npm run preview` on port 5240 (the built game, stable).
+
+## Round 4 (2026-11-18)
+- Mission hitches: wide place lookups over ground not yet worked out cost 9 to 20 ms in one go. The world now has
+  `prepare(x, z, r, budget)` (in the contract), which works places out a step at a time; missions wait on it before querying.
+  Also fixed: landmarks with small negative cell keys were queued as towns and never worked out in the background.
+  Missions per frame, visible window: car mean 0.03 ms, worst 1.0 ms; jet with boost mean 0.45 ms, p99 1.8 ms,
+  3 frames of 3.4 to 4.8 ms in 1,300 (they make almost no world calls: likely garbage collection). World at jet speed: mean 0.36 to 0.49 ms, worst 2.4 to 3.1 ms.
+- Multi-vehicle missions completed for real (`scripts/drive.mjs`, an autopilot driving the real simulation): 6 of 6 on seeds
+  777 and 4242, car then boat then jet, 3 stars each. Fixed on the way: the far buoy could sit in shallow water, where the boat rebuilds
+  itself into wheels before reaching it, failing the mission for "wrong vehicle". It now sits in open water.
+  Also driven for real on seed 4242: delivery, race, air rings, boat slalom (and on 777), explore (by jet), 2 of 2 each.
+- Frame stalls: switching the shadow map off mid-play stalled for 0.6 to 0.75 s. Integrated and phone graphics now start without
+  a shadow map (quality step 2), and the governor steps quality back up only after 3 calm seconds and 10 s since the last step down.
+  Worst frame in every scene of `scripts/perf.mjs` dropped from 600 to 750 ms to 50 to 83 ms. Left: the first second after Play has
+  2 or 3 frames of 200 to 400 ms, and turning bloom off costs one frame of about 150 ms.
+- Title art: the jet in the key art looked like a real airliner and was painted out (original kept in `docs/img-src-original`).
+  The title screen had been loading a file that did not exist (`/img/title.webp`), so it never showed its art; it now does, as solid
+  key art behind the menu. The boot screen uses the same file.
+- Frame rate, visible window, Intel UHD 620, defaults: 30 to 39 fps. This was measured while other programs were loading the
+  laptop (everything, including untouched CPU work, ran about 1.5 times slower than in round 3); compare with 43 to 55 fps in round 3.
+- New scripts: `scripts/drive.mjs` (plays missions for real), `scripts/spikes.mjs` (worst frame per module), `scripts/hitch.mjs` (long frames in the first seconds of play).
+
+## Round 5: environment (2026-11-18)
+Two Opus agents, one for ground and sky and one for props and towns. Everything is still built in code: no image or model files.
+- Sky and fog (`src/world/ground-sky.ts`, new): a golden-hour sky with a sun disc and a light cloud layer replaces three's SkyMesh.
+  The same function colours the fog and the environment map, so fog always matches the sky behind it and the pink-violet cast is gone.
+  Fog thins with height, and distant mountains go blue-grey before they fade.
+- Ground (`ground.ts`, plus `ground-tex.ts`, new): a 256x256 tiling noise texture built at start-up (mipmapped) replaces the shader noise call (3 taps, 2 in the light world).
+  - Grassland: lush and sun-dried patches.
+  - Forest floor: moss and needle litter.
+  - Desert: stony flats and wind ripples.
+  - Mountains: scree and cracked rock, plus a wet-sand band at the shore.
+  - Roads: worn edges, gravel shoulders, dirt verges, patches, tyre tracks, some solid centre lines.
+  - Water: clearer shallows, and drifting wind patches in the sun glint.
+- Props (`props.ts` rewritten, `props-geo.ts`, new):
+  - 10 tree kinds (broadleaf, conifer, fir, birch, palm, cactus, a desert tree, scrub, bush, rock), each varying in size and tint.
+  - Forests have groves and clearings, and rocks form outcrops.
+  - Along roads: reflector posts and km markers, signs, utility poles with wires, guard rails on banks and causeways, and fences.
+  - Near the camera: grass, flowers and pebbles. Far trees now reach the ground instead of floating.
+- Towns (`structures.ts`):
+  - Facades have window surrounds, glazing bars and shutters, and roofs have cornices, parapets, AC units and tanks.
+  - Streets have awnings, pavements and kerbs, lamps, street trees, benches, planters and better parked cars.
+  - Docks have bollards, crates, containers and a crane.
+  - Airstrips have edge and approach lights, hangars, fuel tanks and two small parked planes.
+  - Small detail is built only near a town. Far towns are built without it, and are rebuilt with it on approach.
+- Cost, measured on frozen builds of the old and new code, alternated in a visible window (Intel UHD 620, under load from other programs):
+  the frame rate matches within noise over three pairs; the new code was 3 to 8 % slower in two pairs and faster in the third.
+  - Draw calls are 49 to 82 (were 46 to 79).
+  - Triangles are 198k to 310k (were 210k to 267k).
+  - World update on the road takes 0.41 ms against 0.26 ms before.
+  - `?low` and `?webgl` both render.
+- Screenshots: `shots/ground-before-*` / `ground-after-*`, `shots/props-before-*` / `props-after-*`, and `shots/comb-*` (both changes together).
+
+## Round 6: lighting, town surroundings, missions with meaning (2026-11-18)
+Two Opus agents, one for lighting and towns and one for missions.
+
+### Lighting and the ground around buildings
+This laptop plays without a shadow map (quality step 2 to 4), so towns used to look flat. Now:
+- **Shade map (new `src/world/light-shade.ts`):**
+  - Towns record simple box "casters": buildings, tree crowns, cars, fences, sheds, hangars and tanks.
+  - These are drawn on the CPU into a small texture (1 m per texel, a 4×4 window of 256 m tiles that follows the camera).
+  - The ground and facade shaders read it with one lookup each. The result is long golden-hour sun shadows and contact darkening at every quality step, including `?low` and `?webgl`, with no shadow map.
+  - It is redrawn only when a town is built or a tile enters the window.
+- **Facades:**
+  - Darker at the foot of the wall and under eaves, with warm bounce light near the ground.
+  - Fixed a bug: the colour attribute was multiplied in twice, so every town colour was squared and muddy, and parked cars looked black.
+- **Town styles:** each town takes a style (brick, whitewash, adobe, timber or pastel) from its biome and its own hash, with its own palette, roof forms and spacing.
+- **Glows (`light-glow.ts`):** street, pier and quay lamps, the fuel canopy and runway lights get halos, all in one draw call. Exposure is 0.42 and the bloom threshold 1.9, so sunlit walls no longer haze over.
+- **Surroundings (`town-lots.ts`):**
+  - Back lots: fenced yards, sheds and garages, bins, car parks with painted bays, gardens.
+  - Pitched-roof houses with drives along the roads out of town, so towns thin out into the country.
+  - A fuel station (no brand) in about 60 % of towns.
+  - A warehouse and harbour office at docks; an apron, terminal and fuel truck at airstrips.
+- **Fixed during integration:** street lamps, street trees and parked cars beside one street could land on a crossing road (a lamp stood 0.4 m from one road's centre line). They now keep clear of every road. A scan of 16 towns on two seeds finds no collider on any roadway.
+- **Cost (frozen builds, old and new alternated):** about +4 to 7 % frame time; peak 85 draw calls and 337k triangles. world.update is 0.47 ms on the road and 1.1 to 1.26 ms at jet speed (was 0.77), with its worst frames 3.3 to 3.8 ms.
+
+### Missions
+- **People (`src/missions/people.ts`):**
+  - Every town, dock and airstrip has 2 to 4 fixed people per seed: a name, a role (florist, doctor, harbour master, film crew, rescue coordinator...), a temperament and a trait.
+  - Every offer comes from one of them with a reason ("The bride at Laninside walks down the aisle soon. Her bouquet is still here.").
+- **Cargo that changes how you drive (`cargo.ts`):**
+  - Fragile: knocks and hard landings cost pay, shown on a condition meter.
+  - Urgent: pay falls as the clock runs.
+  - Perishable: fresh for half the clock.
+  - Passenger: comfort tips, complaints about airtime, chat on the way.
+  - The load rides visibly on the vehicle.
+- **New kinds:**
+  - Rescue: stop beside someone stranded on a road out of town or off a dock, and bring them home.
+  - Survey: fly the jet level over 2 or 3 places for photos.
+- **Radio:** the contact (and the passenger) speak at the start, mid-way, after knocks, near the goal and at the end, on a small card with a synthesised radio chirp.
+- **Consequences:**
+  - Each place has five trust levels, from Stranger to Local hero, paying 0 to 20 % more.
+  - Contacts remember how the last job went.
+  - A lamp is lit at every place you delivered to (saved).
+- **Storylines (`story.ts`):** 8 three-step stories. The last step is harder and pays 1.5 times, plus a cash bonus, a garage voucher or far places revealed on the map.
+- **Journal (J):** storylines, places and people with their trust, recent jobs and perks.
+- **Old saves** load with defaults. Found places on the big map are now marked as found, so "Travel here" appears (a bug from earlier rounds).
+
+### Checks
+- **Autopilot (`scripts/drive.mjs`):** every kind completes for real on seeds 777 and 4242, including the two new kinds. drive.mjs now plays stunts too, and rejoins the road when it drifts off, since corners are now built up.
+- **Per-frame cost:** the extra mission cost at jet speed is about +0.1 ms. Three generator steps were split during integration: the survey's place lookups, the boat rescue's open-water search, and a wider warm-up for surveys.
+- **Screenshots in `shots/`:** `light-before/after-q4-*` and `light-before/after-q1-*`, and `mis-*` (plus `-phone` versions at 844×390).
+
+## Round 7: crashes (2026-11-21)
+The crash physics built for the portfolio's test drive and journey (`yashharkhani-portfolio`, branch `crash-physics`),
+brought over and fitted to the open world. Copies of every changed file as it was before: `docs/before-crash/` (see its `ABOUT.md`).
+
+- **A hit** (`src/vehicles/crash.ts`): the vehicle is a box, sized per form, against everything solid near it.
+  - What is solid: buildings, sheds, parked cars, trees, rock, lamps and poles, and faces too steep to climb.
+  - A hit is an impulse with bounce, friction and turning inertia. A knock throws the vehicle back, an off-centre hit spins it,
+    and for a moment the controls go soft (`sim.slip`, `spin`, `stun`, `shock` in `sim.ts`).
+- **Tiers**, by speed into the obstacle:
+  - Under 2.5 m/s: a scrape (sparks).
+  - Above that: a knock; above 45 % of the vehicle's limit, a hard knock with a short hit-stop.
+  - At the limit, a wreck: car 16, bike 10, boat 13, jet 18 m/s. Touchdowns: 22, 15, 20 and 30 m/s.
+  - Coming down out of the jet is a landing, never a crash.
+- **A wreck:**
+  - The vehicle comes apart into the pieces its rebuilds use. They tumble, bounce, roll, lie flat, float on water and stop
+    against walls, in slow motion at first.
+  - A camera watches from a spot with a clear view. It moves if a building or tree gets in the way.
+  - After 2.3 s the vehicle is rebuilt, 1.6 s of grace follows, and it drives on:
+    - wheels: on the nearest road within 150 m, heading the way it was going (else a few metres back from the hit);
+    - the boat: in open water near by;
+    - the jet: in the air over the crash, at least 60 m up.
+  - When that is far from the crash, the camera cuts back instead of sliding through the town.
+- **Sound** (`audio.hit`, new in the contract):
+  - A thud, a crunch and a bite of metal, louder for harder hits.
+  - A wreck adds the rattle of pieces; the rebuild servo plays while it goes back together.
+  - Nobody has listened to any of it yet.
+- **Missions** read crashes through `PlayerState`, as before: a knock or a wreck is a sudden loss of speed.
+  - Fragile loads and passengers feel it. A wreck costs a fragile load about 44 % of its condition, and about 4 s.
+- **Fixed on the way** (these mattered only once hits became real):
+  - Street lamps and quay masts were solids 999 m tall. A jet crossing a town at any height would have wrecked on a lamp
+    post. They now have their models' heights, 6.2 m and 9 m.
+  - A parked car was one circle of 1.5 m, which reached 0.45 m onto the road. It is now two car-width circles along the car.
+  - `main.ts` held on to the array `world.solidsNear()` returns. The world reuses that array for every caller, and the
+    missions query it too, so until the vehicle had moved 20 m it could be testing another place's solids. It now copies them.
+- **Tested** (headless Chrome on this laptop):
+  - `scripts/crash.mjs`, 19 checks, all pass:
+    - a knock, a glancing hit (it spins), a hard knock;
+    - wrecks of the car, bike, jet (low into a town) and boat, each rebuilt on the road, in the air or on the water with every piece back;
+    - the same crash twice gives the same debris;
+    - a 14 m drop is a hard knock and a 32 m drop a wreck;
+    - the jet comes down onto its wheels with no contact;
+    - the garage swaps the car's build in the middle of a wreck;
+    - 0.74 km of town road from the start with no contact.
+  - The WebGL2 fallback (`?webgl`) draws a wreck. `npm run build` passes.
+  - Busiest town: 166 solids within 70 m of the vehicle (the pool holds 256).
+  - Missions by the autopilot (`scripts/drive.mjs` now also reports knocks, wrecks and what each hit was).
+    Six kinds on seeds 777 and 4242, driven flat out as always:
+    - 8 of 12 completed: on 777 delivery, race, time trial, rescue and multi; on 4242 delivery, race and rescue.
+    - 4 did not: explore on 777, and time trial and explore on 4242, ran out of time; multi on 4242 was in the wrong vehicle too long.
+    - Boat slalom, air rings and stunt (777) completed with no contact at all.
+    - Why: the autopilot steers straight at its targets, at up to 180 km/h through towns and back lots. That worked while the
+      old push-out slid it round whatever it touched. It now wrecks 0 to 18 times a mission against parked cars, lamps,
+      trees, sheds and houses, and after a rebuild it often heads back into the same lot.
+    - Round 6 recorded every kind completing on these seeds.
+    - A careful mode (`--careful`: under the wreck speed in towns and off the road) did worse, 4 of 12: the autopilot keeps
+      bumping along obstacles instead of going round them. Steering round obstacles is not built.
+- **Not verified:** by hand (the limits, spin and slow motion are tuned from numbers and screenshots), the sound, the phone.
+- **Test hooks:** `__m.set({ wreck: true | m/s, hold: true })` (hold: only scripted steps move the game), `__m.crash`
+  (`state`, `wrecks`, `last`: tier, impact, what it hit).
+
+## Round 8: surroundings (2026-11-25)
+The country round the road, made richer and kept light. The look is soft and stylised; near trees are unchanged.
+Everything is still built in code, and no new texture or model files were added.
+- **The far forest canopy** (`ground.ts`, new `cover.ts`):
+  - Past the near trees, forests are the ground itself: raised by the trees' height (8.5 to 12.5 m, by species) and
+    painted as crowns from the noise texture already sampled (no new taps).
+    - It covers wherever `props.ts` would put trees, because both read the same chance fields (`cover.ts`).
+    - Roads, towns, airstrips, water, the tree line and steep ground stay clear.
+  - It rises from just past the full trees (150 m in the light world, 280 m in the full one) and reaches the fog.
+  - Broadleaf is mid-green, birch yellow-green and conifers dark teal, and some broadleaf stands turn gold and rust.
+    The canopy leans to the low sun.
+  - It costs no draw call and no triangle. Bare hills beyond the trees are now wooded ridges, and forests show from the air.
+  - Stand-in trees now go out to 850 m in the full world (was 1100); the light world keeps 550 m.
+  - The broadleaf stand-in is a rounded 12-triangle crown with soft normals (it was an 8-triangle octahedron that read as a diamond).
+- **Farmland** (new `fields.ts`): about half of open grassland is fields.
+  - Columns 27 to 117 m wide, cut into fields of their own length, so the edges stagger.
+  - Crops: pasture, meadow with flowers, wheat, stubble, ploughed earth, young rows, rapeseed and lavender, by hash, with rows
+    that fade to their average where they get finer than a pixel. Every field has a grass margin.
+  - One layout, written for the CPU and in TSL. The ground shader paints it only on farmland pixels (a branch), and the
+    slow parts (the layout warp, the farmed share) come from the vertices, interpolated.
+  - Farmland has no wild copses and few bushes or rocks in its fields.
+- **Hedgerows:**
+  - Some field edges have hedges (gaps for gates), painted as a dark line on the ground everywhere.
+  - Near (within the full-tree range): a lumpy 1.75 m hedge, 62 triangles per 16 m, with a leaf-clump pattern from the
+    noise texture (one tap, its own material).
+  - Out to the stand-in range: a 4-triangle stand-in.
+  - Now and then a tree stands in a hedge, with a stand-in like other trees, so hedgerows read as lines of trees from afar.
+- **The forest edge** (near chunks, where a road runs through woods):
+  - A row of trees 12 to 16 m out, about every 6 m, with gaps where the wood thins.
+  - A broken second row behind it, and bushes in front.
+  - Ferns in the scatter round the camera, and fallen logs on the forest floor.
+- **Cost** (`scripts/perf-world.mjs`, new: frame times at a forest road, a farmland road, a jet over woods and over fields,
+  seed 777, quality step 3, visible Chrome window).
+  - The original was a frozen build of the code before this round. The two builds were alternated, and the laptop's load
+    drifted a lot between rounds.
+  - **Light world** (what this laptop plays): both builds hold the same 56 fps at all four spots, a frame cap, so the change
+    shows only as less headroom.
+    - GPU time per frame (median, `?gpu`): about +0.35 to 0.4 ms (+5 to 7 %) on the farmland road and over the woods, and the
+      same on the forest road.
+    - Draw calls at most +3. Triangles: about 200k on the farmland road for both builds; forest road 158k to 202k against 163k to 198k.
+  - **Full world:** frames were 11 to 19 % slower in the first clean pair (forest road 23.2 → 25.7 ms, farmland road
+    18.8 → 21.4, jet over woods 24.7 → 27.4, jet over fields 27.3 → 32.5). The GPU timer showed +7 to 12 %.
+    Triangles were equal or lower, since stand-ins now stop at 850 m.
+  - **World generation** (headless, 600 scripted steps; mean per frame):
+    - Light world: unchanged within noise, 0.12 to 0.27 ms on both builds. The worst props frame is about 2 ms on both.
+    - Full world: +0.05 to 0.3 ms.
+- **Tested** (this laptop):
+  - `scripts/crash.mjs`: all 19 checks pass.
+  - No collider on any roadway: 2,626 colliders checked round five spots on seeds 777 and 4242.
+  - The WebGL2 fallback draws the fields, hedges and canopy.
+  - `tsc` and `vite build` pass. The build went to a scratch folder, because `dist/` is in git.
+  - Screenshots, before and after, light world: `shots/before-final-*`, `shots/after-final-*`.
+- **Not done or not verified:**
+  - The mission autopilot (`scripts/drive.mjs`) was not re-run. The forest edge puts trees 12 m from forest roads, and the
+    autopilot cuts corners.
+  - Hedges are not solid: a car drives through them. The trees in them are solid.
+  - Near hedges appear at the full-tree range (120 m in the light world), replacing the 4-triangle stand-in.
+  - The minimap does not show fields.
+  - Nobody has looked at it by hand, or on the phone.
+- **Test hooks:** `world.dev.fields` (the layout on the CPU); `world.dev.ground.dev.dbg.value = 6` shows the farmland mask.
+
+## Round 9: the city (2026-11-29)
+The low-poly country did not match the smooth PBR vehicles, so the world is now an original city at dusk (`src/city`),
+dense enough to feel like a big racing-game city from the road and from the air. The old world stays behind `?world=wild`
+(round 8 is also copied to `../crew-2-game-backups/round8-2026-11-29`).
+- **Plan** (`layout.ts`, CPU and TSL): avenues every 600 m both ways, every 4th a wide highway (with a causeway across
+  shallow water); each 600 m strip between avenues holds 4, 5 or 6 blocks (150, 120 or 100 m). Cells can be big blocks,
+  parks, stadiums, plazas with an observation tower, or airports (two cells, a runway along x). Streets end at the
+  water. Downtown cores (one per 3.2 km), industry and hills decide what is built.
+- **Blocks** (`blocks.ts`): towers in tiers (podium of shops, shaft, crown, spire, beacons), perimeter blocks of
+  mid-rise with courtyards, houses with pitched roofs and front gardens, warehouses, container rows, port cranes, parks;
+  along every kerb lamps, street trees, traffic lights at big junctions and parked cars. Deterministic per block, cached;
+  the same data gives the colliders (now axis-aligned boxes for buildings).
+- **Drawing**: four instanced pools (buildings, houses, trees, cars: one draw each) streamed per block in three levels
+  (far: tall things to 1.45 / 2.3 km; mid: every building; near: plant, signs, kerb furniture, cars). `facade.ts` draws
+  every box: window grids by kind, lit windows at dusk, glass that mirrors the sky, shop fronts and signs, neon blade
+  signs, roofs; far away it settles to its average. The ground paints lanes, zebra crossings, kerbs, paving, lawns,
+  parks, car parks, the runway and the lamps' pools of light; past the buildings it becomes a carpet of roofs and lit
+  windows, so the city goes on to the horizon. Which road segments exist comes from a small texture worked out on the
+  CPU (`roadmap.ts`): computing it per pixel cost about 100 ms a frame here.
+- **Light** (`sky.ts`): dusk, the sun 3.5 degrees up, a violet zenith, an orange band, a lilac horizon, city light on
+  the haze; the environment map has a ring of warm light so car paint and glass catch the city.
+- **Places** (`places.ts`): districts at some avenue junctions (named by their zone: Downtown, Square, Heights, Yards),
+  piers where the sea is close, airports, hill tops (kept clear, with a mast), towers, stadiums, big wheels. The HUD
+  names the district you are in (`World.areaName`).
+- **Missions**: unchanged in kind. Gates are not blocked by lamp posts; air rings are lifted over buildings
+  (`World.topAt`); a saved position from another world is put back on the nearest road.
+- **Crashes**: buildings are boxes; `crash.ts` has box-against-vehicle contact (separating axes), pieces bounce off
+  boxes, the crash camera sees them.
+
+### Checks (this laptop, Intel UHD 620)
+- `scripts/crash.mjs`: 20/20 (two checks adapted: a glancing hit runs in at 35 degrees to a building's flat face; the jet
+  comes down on an airport runway, as there is no open country). Includes 2.6 km of road driving with no contact.
+- `scripts/drive.mjs`: race 3 stars, air rings 3 stars (no ring inside a tower). The delivery failed: the autopilot
+  steers in straight lines between checkpoints and drives into building rows (a bot limit, not a game fault).
+- `scripts/perf.mjs`, visible window: light city 48 to 59 fps (town 59, road 55, bike 59, boat 54, jet low 52,
+  jet 600 m 48), 150k to 280k triangles, 49 to 73 draw calls in all. Full city 31 to 47 fps at the lowest resolution
+  step (the old full world measured 23 to 31).
+- Streaming at 160 m/s (jet) and driving: world.update mean 0.08 to 0.18 ms, worst 2.7 ms, no frame over 30 ms.
+- WebGL2 (`?webgl`) draws the same city.
+
+## Round 10: towards realistic surroundings (2026-11-29)
+Aim (the owner's reference: a Three.js/WebGPU street under an overpass, soft night light, photo textures): look first,
+about 30 fps on this laptop accepted.
+- **Textures from Gemini** (Antigravity CLI, brief in `docs/city-texture-brief.md`): asphalt, brick, cast concrete,
+  plaster, corrugated metal, roof gravel (sources `docs/img-src/city`, WebP in `public/tex` by `scripts/tex.mjs`). The
+  quota ran out after those six; `docs/city-texture-brief-2.md` lists the 13 still to make (paving, roof tiles, grass,
+  windows, shop fronts, murals, palm frond, leaves, bark). Until then `scripts/tex.mjs` draws stand-ins for the leaves,
+  palm frond and bark. Walls are textured by building kind and tinted per building; the ground has real asphalt (two
+  scales so the repeat does not show), concrete under the paving slabs, gravel on far roofs. A bump from each
+  texture's own light and dark (`surface.ts`) gives joints and grain relief without normal maps.
+- **Time of day** (`mood.ts`): overcast night, dawn, overcast day, dusk, round and round (18 min a round; `?time=night|dusk|day`
+  pins one, `?cycle=600` sets the length). Sky, clouds, fog, sun or moon light, sky fill, exposure, window and lamp
+  brightness and the environment map (re-baked as the sky changes) all follow it.
+- **Shadows**: the sun's shadow map now covers 140 m round the vehicle (2048 texels) and buildings, trees, palms and
+  cars cast; shadows are the last thing the quality governor gives up.
+- **Street detail**: elevated highways over every highway line (deck, parapets, deck lamps, pillars in the median that
+  collide; `nearestRoad` puts you in a lane, not on a pillar); trees with leaf-card crowns and wind sway; palms on the
+  avenues near the water and in some districts; awnings over shops, benches, bins, bus shelters; windows with frames,
+  ceiling-lit rooms, blinds and curtains, offices lit in runs along a floor.
+- Checks: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low` (visible window): 29 to 41 fps (town 30, road 31, bike 33,
+  boat 30, jet low 29, jet 600 m 41), 120k to 270k triangles; it was 48 to 59 before this round.
+
+## Round 11: the second set of Gemini textures (2026-11-29)
+- Gemini made 9 of the 13 in `docs/city-texture-brief-2.md` (log `docs/city-texture-job-3.log`): paving slabs, roof
+  tiles, lawn grass, a home window, an office pane, two shop fronts (both versions of the second kept, so three), two
+  murals. The quota ran out again before mural C, the palm frond, the leaves and the bark; the next morning
+  `docs/city-texture-brief-3.md` got those four (log `docs/city-texture-job-4.log`; the palm frond asked for left to
+  right, stalk at the left, so it maps onto the frond cards as it is). All 19 textures are now Gemini's; the drawn
+  stand-ins in `scripts/tex.mjs` only come back if a source image is removed.
+- `scripts/tex.mjs` packs the windows, shop fronts and murals into one atlas, `public/tex/facade.webp` (4 x 2 slots of
+  512), so the facade shader samples it once per pixel. It samples with gradients taken from the continuous wall
+  coordinates, so the slot edges do not pick the smallest mip and leave seams.
+- Upper-floor panes show the window picture: homes a white frame with curtains, offices dark glass with ceiling panels.
+  At night the glass glows with the room, curtains more, ceiling panels most. The ground floor of city buildings and
+  of tower podiums is a row of shop fronts with lit interiors and the neon sign bands over them. A tower standing on
+  its podium, and a setback crown, carry a flag (seed + 2) so they get no shop floor of their own. Viaduct pillars
+  (most faces) and one windowless side wall on some low buildings carry a mural; the wall's grain shows through the
+  paint. Pitched roofs have clay tiles, some weathered grey. Pavements and plazas use the slab picture, lawns the grass.
+- Checks: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low`: 31 to 49 fps on the first run (town 35, road 34, bike 31,
+  boat 37, jet low 37, jet 600 m 49), 26 to 39 fps on a later run when the CPU timings had doubled too (laptop hot after
+  three crash runs). With the last four textures in: 22 to 39 fps (CPU timings still in the slow state).
+- **The long frames (0.7 to 1 s, about one per perf run) are gone.** Cause: each time the sky moved on, `ground.ts`
+  baked the environment map into a new render target and gave the scene the new texture, and every material that
+  reflects it was rebuilt (`scripts/stalls.mjs "low&cycle=60"`: 20 frames of 500 to 770 ms in 25 s, one per re-bake).
+  Re-bakes now render into the same target (PMREMGenerator's `renderTarget` option), so the texture never changes:
+  3 long frames in the same test, all while loading, and the map's pixels still follow the clock (read back at day,
+  night and dusk). This also fixes the garage stage, which kept the first map and was left with a disposed texture.
+  `scripts/stalls.mjs` lists every frame over 150 ms while driving, with the quality step, environment swaps and the
+  time in world.update and render.
+- **Viaduct deck**: asphalt (the gravel texture at a fine scale) with three lanes each way, white edge lines, dashed
+  lane lines and a yellow double line; at night the deck lamps light it (their spacing offset is kept in the deck's
+  seed, so the shader knows where they stand).
+- Checks after these: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low`: 28 to 37 fps, worst frame 50 to 100 ms in
+  every scene (it was 670 to 1030 ms in one scene of each run).
+
+## Known weak spots
+- City (round 9): no traffic or people yet; no overpasses or bridges (the ground is one height function), so highways
+  cross streets at junctions. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round
+  crowns. There is no GPS route: in the grid you steer by the beacon and the minimap. After a long fast travel the
+  far blocks take a few seconds to fill in. Nobody has driven it by hand or looked at it on the phone. The notes below
+  are about the wild world (`?world=wild`).
+- Looks: still low-poly and flat-shaded, and on this laptop it runs at reduced resolution. At driving height, open grass beside the road is fairly smooth.
+  The view into the sun is hazy, partly from bloom (threshold set in main.ts). Shallow water barely shows at grazing angles, and the sea's wave banding is regular.
+  Thin wires and rails can shimmer far away. Near trees are still faceted, and the far canopy is a raised surface, so its
+  silhouette is smooth past about 1.5 km. From the air under the low sun, some crops (stubble, young rows) read greyish.
+- The title art keeps a generic ivory supercar; its jet was painted out in round 4.
+- Equipping a car variant takes about 100 ms (one hitch). Minimap tiles paint over several frames, so new ground appears a tile at a time.
+- Sound: the owner has listened and is happy with it for now.
+- World at jet speed: world.update mean about 1.1 ms with worst frames 3.3 to 3.8 ms (towns now have much more to build). Shade-map texels are 1 m, so edges can shimmer from high up; shadows reach only about 400 to 600 m, and wild trees neither cast nor receive them.
+- Missions: a few frames of 3.4 to 6 ms while offers are worked out (terrain and place queries); fragile loads suffer from the autopilot's driving; some pitch lines repeat across many offers; nobody has played the new missions by hand or listened to the new sounds yet; time limits are generous for a good driver (3 stars at about 40 % of the clock); explore missions are quick by jet.
+- Crashes:
+  - The pieces of a wreck do not collide with each other.
+  - Solids are upright circles, so a long building is rounder than it looks; nothing that is hit moves.
+  - The mission autopilot does not steer round obstacles, so since crashes it fails 4 of 12 road missions (see round 7).
+  - Nobody has driven it by hand: how often a person wrecks in towns and forests (parked cars, lamps and trees all stop
+    the car, and above 58 km/h straight into one is a wreck) is not known.
+- Not tested: a person playing it, a real phone, a gamepad.
+
+## Query flags
+`?seed=123` · `?low` light world · `?full` full world even on integrated graphics · `?q=0..4` fix the quality step ·
+`?webgl` · `?go` skip the title · `?gpu` GPU timing for `scripts/perf-ab.mjs` · `?world=wild` the old country instead of the city.
+`world-test.html` (free camera) shows whichever world is picked; `?ts` there enables GPU timing (`__m.gpuTime`).
+Scripts: `scripts/shot.mjs` (headless screenshots), `scripts/perf.mjs` (frame times in a visible window),
+`scripts/perf-ab2.mjs` (what each part costs), `scripts/perf-world.mjs` (frame and GPU times where the surroundings are
+heaviest), `scripts/img.mjs` (art to WebP), `scripts/crash.mjs` (crash checks).

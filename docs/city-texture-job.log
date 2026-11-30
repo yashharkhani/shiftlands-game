@@ -1,0 +1,29 @@
+﻿I have started generating the first texture (`asphalt`) to verify the image generation pipeline; I'll proceed with the remaining textures once it completes.
+I've verified the `asphalt` texture and launched generation for the next six textures (`pavement`, `concrete`, `brick`, `plaster`, `metal`, and `roof`). Waiting for them to finish.
+`brick` finished; waiting for the remaining five textures in the current batch (`pavement`, `concrete`, `plaster`, `metal`, `roof`).
+`roof`, `concrete`, `brick`, `plaster`, and `metal` are saved, while `pavement` hit an image-generation quota limit (`RESOURCE_EXHAUSTED`). Waiting for the six currently running textures (`tiles`, `grass`, `window-home`, `window-office`, `shop-a`, `shop-b`) to finish or report status.
+`tiles`, `grass`, `window-home`, and `window-office` also hit the `RESOURCE_EXHAUSTED` quota limit. Waiting for `shop-a` and `shop-b` to report back.
+`shop-a` also hit the quota limit; waiting for `shop-b` before summarizing all results.
+### Generated image files
+
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\asphalt_1795954305127.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/asphalt_1795954305127.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\concrete_1795954381378.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/concrete_1795954381378.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\brick_1795954382358.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/brick_1795954382358.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\plaster_1795954383001.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/plaster_1795954383001.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\metal_1795954386976.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/metal_1795954386976.jpg)
+[C:\Users\yashh\.gemini\antigravity-cli\brain\5178c207-553c-437e-8b7a-3d18e28aa993\roof_1795954387855.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/5178c207-553c-437e-8b7a-3d18e28aa993/roof_1795954387855.jpg)
+
+*(Note: I directly inspected `asphalt_1795954305127.jpg`; it and `roof_1795954387855.jpg` were reported by the image-generator subagents to have an internal 2x2 repeating patch layout so edges tile seamlessly. The other four generated textures were confirmed saved by their subagents without individual image inspection.)*
+
+### Images that could not be made
+
+The image generation model hit its capacity limit (`RESOURCE_EXHAUSTED`, HTTP 429 — quota resets after ~4h54m) partway through generation:
+
+- `pavement.png`: Failed (`no image generated in response` on initial attempts, then `RESOURCE_EXHAUSTED` / HTTP 429).
+- `tiles.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `grass.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `window-home.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `window-office.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `shop-a.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `shop-b.png`: Failed (`RESOURCE_EXHAUSTED` / HTTP 429).
+- `mural-a.png`, `mural-b.png`, `mural-c.png`, `palm.png`, `leaves.png`, `bark.png`: Not generated because the image-generation model's quota was already exhausted (`RESOURCE_EXHAUSTED`, HTTP 429).
