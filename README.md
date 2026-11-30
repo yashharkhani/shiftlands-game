@@ -392,6 +392,30 @@ about 30 fps on this laptop accepted.
 - Checks after these: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low`: 28 to 37 fps, worst frame 50 to 100 ms in
   every scene (it was 670 to 1030 ms in one scene of each run).
 
+## Round 12: realistic parked cars (2026-11-30)
+Only the city's parked cars changed; the player's vehicle is untouched.
+- **Gemini reference sheets** (`docs/car-brief.md`, log `docs/car-job.log`, sources `docs/img-src/cars`): one original
+  car per image, side, plan, front and rear views on magenta. Saloon, hatchback, SUV, van and taxi are in; the police
+  car's first sheet was rejected (views turned, an extra view, too close to a real model) and waits for a cleaner one
+  (task 3). Gemini's sheets were imperfect (views facing the wrong way, grid lines, labels, front and rear drawn larger):
+  `scripts/cars.mjs` copes. It keys the magenta out, ignores a margin round each quarter, takes each view's biggest
+  blob (rows, then columns in those rows), mirrors a side or plan view whose red tail lights are at the right, greys
+  out see-through glass, and reads the shape: the outline's top and the sill along the car, the wheels (where the
+  outline reaches the ground; radius from the tyre's width), the width along the car from the plan, and the
+  cross-section from the front view (half width by height, mirrors clipped). It picks 14 stations along the car where
+  straight lines would miss the outline most (at least 20 cm apart), and writes `src/city/car-shapes.ts` and the atlas
+  `public/tex/cars.webp` (a row per type: side, plan, front, rear).
+- **The mesh** (`props-geo.ts`): every type has the same layout, 14 rings of 11 points (up the side, over the roof,
+  down the other side), an underside, flat end caps and two wheel cylinders (about 390 triangles). Each type's
+  positions and normals sit in a float texture; the vertex shader reads the instance's type there, so all types stay
+  one instanced draw. The photo views are projected onto the body by the normal (side, plan, front, rear); the wheel
+  caps take the side view's wheels. Silver paint takes the instance's colour (unsaturated bright texels, scaled by the
+  sheet's paint brightness); the taxi keeps its livery. Glass and paint are glossy, tyres and trim matt.
+- `blocks.ts`: types by share (saloon 34 %, hatch 29 %, SUV 22 %, van 11 %, taxi 4 %), one random number as before;
+  each car's collision box is its real size.
+- Checks: `scripts/crash.mjs` 20/20. `scripts/perf.mjs low`: 32 to 41 fps (310k to 418k triangles, from 205k to 290k);
+  the full world draws about 1.4k parked cars near the camera, about 960k triangles in a town street.
+
 ## Known weak spots
 - City (round 9): no traffic or people yet; no overpasses or bridges (the ground is one height function), so highways
   cross streets at junctions. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round

@@ -2,12 +2,13 @@
 // Trees: a trunk and a crown of leaf cards (alpha cut-outs of a leaf cluster, public/tex/leaves.webp) with normals
 // pointing out from the crown's middle, so it shades as one soft volume; conifers stretch the crown.
 // Palms: a tall ringed trunk and nine arched fronds (public/tex/palm.webp). Both sway a little in the wind.
-// Cars: a body, a glass cabin with a painted roof, two axles; tail lights, number plates and window glints are painted in
-// the shader from the car's own coordinates. Three shapes from one mesh (saloon, hatch, SUV) by scaling.
+// Parked cars: saloon, hatchback, SUV, van and taxi from Gemini reference sheets, a smooth body of about 390 triangles
+// with the sheet's photo views projected on it (see the cars section below and scripts/cars.mjs).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from 'three/webgpu';
-import { Fn, float, vec2, vec3 as vec3_, sin, cos, abs, mix, smoothstep, step, select, normalize, fract, floor, attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, texture, uv, time } from 'three/tsl';
+import { Fn, float, vec2, vec3 as vec3_, sin, cos, abs, mix, smoothstep, step, select, normalize, fract, floor, attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, texture, uv, time, textureLoad, ivec2, uniformArray, round, clamp, pow, max, min, dot } from 'three/tsl';
 import { cityTextures } from './surface';
+import { CAR_TYPES, CAR_ATLAS } from './car-shapes';
 
 const vec3: any = vec3_;
 const decode = (t: any) => vec3(floor(t.div(65536)), floor(t.div(256)).mod(256), t.mod(256)).div(255);
@@ -105,71 +106,117 @@ export function treeMaterial(palm = false) {
   return m;
 }
 
-/** a side profile (z, y) extruded across to half width w, flat sides; edges listed in `glass` are glass (part 1).
- *  Faces are turned to point away from the profile's middle. */
-function extrude(P: Array<[number, number]>, w: number, glass: number[]) {
-  const pos: number[] = [], part: number[] = [];
-  const tri = (a: number[], b: number[], c: number[], pt: number) => { pos.push(...a, ...b, ...c); part.push(pt, pt, pt); };
-  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(P.map(([z, y]) => new THREE.Vector2(z, y)), [])) for (const s of [1, -1]) {
-    const v = (k: number) => [s * w, P[k][1], P[k][0]]; tri(v(a), v(b), v(c), 0);
+// ---------------------------------------------------------------- parked cars
+// Built from Gemini reference sheets (scripts/cars.mjs: car-shapes.ts and public/tex/cars.webp). Every type has the same
+// mesh layout: 14 stations along the car, each a ring of 11 points (up the left side, over the roof, down the right),
+// an underside, flat end caps, and two axles of wheels. Each type's positions and normals sit in a small float texture
+// (two rows per type), and the vertex shader reads the instance's type there, so all types are one instanced draw.
+// The colour is the sheet's own photo views projected onto the body (side, plan, front, rear, blended by the normal);
+// silver paint takes the instance's colour, the taxi keeps its livery.
+const RING = [0, 0.38, 0.72, 0.9, 1]; // ring heights up each side, as a share from the sill to the top
+const SEG = 10; // wheel segments
+type CarType = (typeof CAR_TYPES)[number];
+/** one type's mesh (positions, normals) in the shared layout, and the layout itself (index, part, vertex id) */
+function carMesh(t: CarType) {
+  const pos: number[] = [], part: number[] = [], idx: number[] = [];
+  const v = (x: number, y: number, z: number, pt: number) => { pos.push(x, y, z); part.push(pt); return pos.length / 3 - 1; };
+  const wfAt = (y: number) => { const f = Math.min(1, Math.max(0, y / t.H)) * (t.wf.length - 1), i = Math.floor(f), k = f - i; return t.wf[i] + ((t.wf[Math.min(i + 1, t.wf.length - 1)] ?? 0) - t.wf[i]) * k; };
+  const ring = (s: CarType['stations'][number]) => {
+    const side = (sg: number) => RING.map((f, k) => { const y = s.yb + (s.yt - s.yb) * f; return [sg * s.hw * wfAt(y) * (k === 4 ? 0.9 : 1), y, s.z]; });
+    return [...side(1), [0, s.yt + 0.015, s.z], ...side(-1).reverse()];
+  };
+  const rings = t.stations.map(ring), R = rings[0].length, NS = rings.length;
+  // body: rings joined station to station
+  const base = pos.length / 3;
+  for (const r of rings) for (const p of r) v(p[0], p[1], p[2], 0);
+  for (let i = 0; i + 1 < NS; i++) for (let j = 0; j + 1 < R; j++) {
+    const a = base + i * R + j, b = a + 1, c = a + R + 1, d = a + R; idx.push(a, b, c, a, c, d);
   }
-  for (let k = 0; k < P.length; k++) {
-    const A = P[k], B = P[(k + 1) % P.length], pt = glass.includes(k) ? 1 : 0;
-    tri([-w, A[1], A[0]], [w, A[1], A[0]], [w, B[1], B[0]], pt); tri([-w, A[1], A[0]], [w, B[1], B[0]], [-w, B[1], B[0]], pt);
+  // underside (own vertices, part 1): the bottom edge of each ring, right to left
+  const ub = pos.length / 3;
+  for (const r of rings) { const L0 = r[0], R0 = r[R - 1]; v(R0[0], R0[1], R0[2], 1); v(L0[0], L0[1], L0[2], 1); }
+  for (let i = 0; i + 1 < NS; i++) { const a = ub + i * 2, b = a + 1, c = a + 3, d = a + 2; idx.push(a, b, c, a, c, d); }
+  // end caps (own vertices: flat), rear facing -z, front facing +z
+  for (const [r, front] of [[rings[0], false], [rings[NS - 1], true]] as const) {
+    const o = pos.length / 3; let cx = 0, cy = 0; for (const p of r) { cx += p[0] / R; cy += p[1] / R; }
+    v(cx, cy, r[0][2], 0); for (const p of r) v(p[0], p[1], p[2], 0);
+    for (let j = 0; j < R; j++) { const a = o + 1 + j, b = o + 1 + (j + 1) % R; if (front) idx.push(o, a, b); else idx.push(o, b, a); }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
-  let my = 0, mz = 0; for (const [z, y] of P) { mz += z / P.length; my += y / P.length; }
-  const p = g.attributes.position, n = g.attributes.normal;
-  for (let i = 0; i < p.count; i += 3) {
-    const cx = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, cy = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3 - my, cz = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3 - mz;
-    if (n.getX(i) * cx + n.getY(i) * cy + n.getZ(i) * cz < 0) { // inward: swap two corners, flip the normals
-      for (const q of [0, 1, 2]) n.setXYZ(i + q, -n.getX(i + q), -n.getY(i + q), -n.getZ(i + q));
-      const x1 = p.getX(i + 1), y1 = p.getY(i + 1), z1 = p.getZ(i + 1); p.setXYZ(i + 1, p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)); p.setXYZ(i + 2, x1, y1, z1);
+  // wheels: a cylinder across each axle (tread part 2, caps part 3, the caps take the side view's wheel)
+  for (const w of t.wheels) {
+    const tw = t.W / 2 * 0.86, o = pos.length / 3;
+    for (let k = 0; k <= SEG; k++) { const a = k / SEG * Math.PI * 2, y = w.r + Math.sin(a) * w.r, z = w.z + Math.cos(a) * w.r; v(tw, y, z, 2); v(-tw, y, z, 2); }
+    for (let k = 0; k < SEG; k++) { const a = o + k * 2; idx.push(a, a + 2, a + 3, a, a + 3, a + 1); }
+    for (const sg of [1, -1]) {
+      const c = v(sg * tw, w.r, w.z, 3), r0 = pos.length / 3;
+      for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2; v(sg * tw, w.r + Math.sin(a) * w.r, w.z + Math.cos(a) * w.r, 3); }
+      for (let k = 0; k < SEG; k++) { const a = r0 + k, b = r0 + (k + 1) % SEG; if (sg > 0) idx.push(c, b, a); else idx.push(c, a, b); }
     }
   }
-  return { g, part };
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return { g, part, idx };
 }
-/** a car: the body (bumpers, bonnet, boot) and a narrower cabin (windscreen and rear window glass, part 1), each a side
- *  profile extruded across; two dark axle blocks under it are the wheels (part 2) */
+let carData: THREE.DataTexture | null = null;
+/** all parked-car types in one instanced geometry: the layout, with a vertex id to read each type's shape by */
 export function carGeometry() {
-  const body = extrude([[-2.22, 0.3], [2.22, 0.3], [2.26, 0.62], [2.05, 0.8], [1.05, 0.94], [-1.65, 0.98], [-2.2, 0.9], [-2.28, 0.6]], 0.92, []);
-  const cab = extrude([[1.1, 0.93], [0.3, 1.38], [-0.75, 1.4], [-1.7, 0.97]], 0.78, [0, 2]);
-  const ax1 = new THREE.BoxGeometry(1.8, 0.64, 0.66); ax1.translate(0, 0.32, 1.38);
-  const ax2 = new THREE.BoxGeometry(1.8, 0.64, 0.66); ax2.translate(0, 0.32, -1.38);
-  const out = merge([{ g: body.g, part: 0 }, { g: cab.g, part: 0 }, { g: ax1, part: 2 }, { g: ax2, part: 2 }]);
-  // the per-face parts of the body and cabin (glass)
-  const pa = out.attributes.part, pp = [...body.part, ...cab.part]; for (let i = 0; i < pp.length; i++) pa.setX(i, pp[i]);
-  return out;
+  const meshes = CAR_TYPES.map(carMesh), n = meshes[0].g.attributes.position.count;
+  // every type's positions and normals: row 2t positions, 2t + 1 normals
+  const data = new Float32Array(n * CAR_TYPES.length * 2 * 4);
+  meshes.forEach((m, t) => {
+    if (m.g.attributes.position.count !== n) throw new Error('car types differ in layout');
+    const p = m.g.attributes.position, q = m.g.attributes.normal;
+    for (let i = 0; i < n; i++) {
+      data.set([p.getX(i), p.getY(i), p.getZ(i), 1], ((t * 2) * n + i) * 4);
+      data.set([q.getX(i), q.getY(i), q.getZ(i), 0], ((t * 2 + 1) * n + i) * 4);
+    }
+  });
+  carData = new THREE.DataTexture(data, n, CAR_TYPES.length * 2, THREE.RGBAFormat, THREE.FloatType);
+  carData.magFilter = carData.minFilter = THREE.NearestFilter; carData.needsUpdate = true;
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', meshes[0].g.attributes.position); g.setAttribute('normal', meshes[0].g.attributes.normal);
+  g.setAttribute('part', new THREE.Float32BufferAttribute(meshes[0].part, 1));
+  g.setAttribute('vid', new THREE.Float32BufferAttribute(Array.from({ length: n }, (_, i) => i), 1));
+  g.setIndex(meshes[0].idx);
+  return g;
 }
 export function carMaterial() {
+  if (!carData) carGeometry();
   const P = attribute('cP', 'vec4') as any, M = attribute('cM', 'vec4') as any;
-  const vL = varyingProperty('vec3', 'cL'), vN = varyingProperty('vec3', 'cNl'), vW = varyingProperty('vec3', 'cNw'), vPt = varyingProperty('float', 'cPt'), vT = varyingProperty('vec3', 'cT');
-  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0.5 });
+  const vL = varyingProperty('vec3', 'cL'), vN = varyingProperty('vec3', 'cNl'), vW = varyingProperty('vec3', 'cNw'), vPt = varyingProperty('float', 'cPt'), vT = varyingProperty('vec3', 'cT'), vK = varyingProperty('float', 'cK');
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.35, metalness: 0.3 });
   m.positionNode = Fn(() => {
-    const g = positionGeometry as any, k = M.y;
-    // saloon, hatch, SUV
-    const sz = select(k.lessThan(0.5), float(1), select(k.lessThan(1.5), float(0.88), float(1.04))), sy = select(k.lessThan(0.5), float(1), select(k.lessThan(1.5), float(1.04), float(1.2)));
-    const l = vec3(g.x.mul(select(k.greaterThan(1.5), float(1.05), float(1))), g.y.mul(sy), g.z.mul(sz));
-    vL.assign(g); vN.assign(normalGeometry); vW.assign(turn(P, normalGeometry)); vPt.assign(attribute('part', 'float')); vT.assign(decode(M.x));
-    return placeAt(P, l);
+    const k = M.y.toInt(), id = (attribute('vid', 'float') as any).toInt();
+    const lp = (textureLoad(carData!, ivec2(id, k.mul(2))) as any).xyz, ln = (textureLoad(carData!, ivec2(id, k.mul(2).add(1))) as any).xyz;
+    vL.assign(lp); vN.assign(ln); vW.assign(turn(P, ln)); vPt.assign(attribute('part', 'float')); vK.assign(M.y);
+    vT.assign(pow(decode(M.x), vec3(2.2, 2.2, 2.2))); // the palette is sRGB; the textures are linear
+    return placeAt(P, lp);
   })();
   m.normalNode = transformNormalToView(normalize(vW));
-  // glass: the windscreen and rear window, and the side windows above the waist between the pillars
-  const sideWin = abs(vN.x).greaterThan(0.7).and(vL.y.greaterThan(0.99)).and(vL.y.lessThan(1.32)).and(vL.z.greaterThan(vL.y.sub(0.98).mul(-0.75).sub(1.62))).and(vL.z.lessThan(float(0.98).sub(vL.y.sub(0.98).mul(1.5))));
-  const glassSide = vPt.greaterThan(0.5).and(vPt.lessThan(1.5)).or(sideWin.and(vPt.lessThan(0.5)));
-  const tyre = vPt.greaterThan(1.5);
-  const rear = vN.z.lessThan(-0.7).and(vPt.lessThan(0.5)), front = vN.z.greaterThan(0.5).and(vPt.lessThan(0.5));
-  const lampBand = smoothstep(float(0.64), float(0.68), vL.y).mul(smoothstep(float(0.86), float(0.82), vL.y)).mul(smoothstep(float(0.42), float(0.5), abs(vL.x)));
-  const plate = smoothstep(float(0.28), float(0.25), abs(vL.x)).mul(smoothstep(float(0.4), float(0.44), vL.y)).mul(smoothstep(float(0.62), float(0.58), vL.y));
-  let c: any = vT;
-  c = select(glassSide, vec3(0.03, 0.035, 0.045), c);
-  c = select(tyre, vec3(0.025, 0.025, 0.028), c);
-  c = select(rear.or(front), mix(c, vec3(0.85, 0.85, 0.8), plate), c);
+  // the photo views: each type's row in the atlas; side, plan, front, rear cells, blended by the normal
+  const D1 = uniformArray(CAR_TYPES.map(t => new THREE.Vector4(t.L, t.H, t.Wt, t.Wf)), 'vec4'), D2 = uniformArray(CAR_TYPES.map(t => new THREE.Vector4(t.Wr, t.paint, t.tint, 0)), 'vec4');
+  const ki = round(vK).toInt(), d1 = D1.element(ki) as any, d2 = D2.element(ki) as any;
+  const p = vL, n = normalize(vN), A = CAR_ATLAS, row = vK;
+  const cell = (u: any, vv: any, c: number) => vec2(float(A.cells[c][0]).add(clamp(u, 0.003, 0.997).mul(A.cells[c][1])).div(A.size),
+    float(1).sub(row.add(float(1).sub(clamp(vv, 0.003, 0.997))).mul(A.row / A.size)));
+  const TX = cityTextures(), zU = p.z.div(d1.x).add(0.5), yV = p.y.div(d1.y);
+  const tS = texture(TX.cars, cell(zU, yV, 0)).rgb, tT = texture(TX.cars, cell(zU, p.x.div(d1.z).add(0.5), 1)).rgb;
+  const tF = texture(TX.cars, cell(p.x.div(d1.w).add(0.5), yV, 2)).rgb, tR = texture(TX.cars, cell(p.x.negate().div(d2.x).add(0.5), yV, 3)).rgb;
+  const capW = vPt.greaterThan(2.5); // wheel caps: the side view only
+  const wS = select(capW, float(1), pow(abs(n.x), float(3))), wT = select(capW, float(0), pow(max(n.y, 0), float(3)));
+  const wF = select(capW, float(0), pow(max(n.z, 0), float(3))), wR = select(capW, float(0), pow(max(n.z.negate(), 0), float(3)));
+  const sum = wS.add(wT).add(wF).add(wR).max(1e-4);
+  const ph = tS.mul(wS).add(tT.mul(wT)).add(tF.mul(wF)).add(tR.mul(wR)).div(sum).toVar();
+  // silver paint takes the car's colour: unsaturated, fairly bright texels, scaled by the sheet's paint brightness
+  const mx = max(max(ph.x, ph.y), ph.z), mn = min(min(ph.x, ph.y), ph.z), sat = mx.sub(mn).div(mx.max(1e-3)), l = dot(ph, vec3(0.299, 0.587, 0.114));
+  const paint = smoothstep(float(0.2), float(0.08), sat).mul(smoothstep(float(0.1), float(0.22), l)).mul(d2.z);
+  let c: any = mix(ph, vT.mul(l.div(pow(d2.y, float(2.2)))).min(1.2), paint);
+  c = select(vPt.greaterThan(0.5).and(vPt.lessThan(1.5)), vec3(0.015, 0.015, 0.017), c);   // underside
+  c = select(vPt.greaterThan(1.5).and(vPt.lessThan(2.5)), vec3(0.03, 0.03, 0.032), c);    // tyre tread
   m.colorNode = c;
-  m.emissiveNode = select(rear, vec3(1.1, 0.05, 0.03).mul(lampBand), select(front, vec3(0.5, 0.48, 0.42).mul(lampBand), vec3(0, 0, 0)));
-  m.roughnessNode = select(glassSide, float(0.05), select(tyre, float(0.9), float(0.28)));
-  m.metalnessNode = select(glassSide.or(tyre), float(0), float(0.55));
-  void fract;
+  // glossy paint and glass (dark texels above the waist), matt tyres and trim low down
+  const dark = smoothstep(float(0.06), float(0.02), l), upper = smoothstep(float(0.45), float(0.6), p.y.div(d1.y));
+  m.roughnessNode = select(vPt.greaterThan(0.5), float(0.85), mix(mix(float(0.32), float(0.75), dark), float(0.06), dark.mul(upper)));
+  m.metalnessNode = select(vPt.greaterThan(0.5), float(0), mix(mix(float(0.35), float(0), dark), float(0.4), dark.mul(upper)));
   return m;
 }

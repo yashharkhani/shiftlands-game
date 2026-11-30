@@ -6,6 +6,7 @@
 // furniture, cars, lamp light).
 import { G, HW, SW, LAMP_SP, Cell, Zone, RUN_HW, RUN_HL, WATER, newAxis, type City, type Roads } from './layout';
 import { pcg, u24 } from '../world/terrain';
+import { CAR_TYPES } from './car-shapes';
 
 /** facade kinds (the box material branches on these) */
 export const K = { GLASS: 0, OFFICE: 1, BRICK: 2, CONCRETE: 3, HOUSE: 4, WAREHOUSE: 5, ROOF: 6, SIGN: 7, POLE: 8, LAMP: 9, CONTAINER: 10, PLAIN: 11, TRAFFIC: 12, PODIUM: 13, STADIUM: 14, CRANE: 15, PIER: 16, BEACON: 17, AWNING: 18, PILLAR: 19, DECK: 20, SHELTER: 21 } as const;
@@ -96,10 +97,13 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = rnd() * 6.283; f[o + 4] = s; f[o + 5] = 0.85 + rnd() * 0.35; f[o + 6] = pick(PAL.tree); f[o + 7] = kind;
     solidCircle(x, z, (kind === 2 ? 0.28 : 0.3) * s, y + (kind === 2 ? 9 : 6) * s);
   }
+  // parked car types (car-shapes.ts order: saloon, hatchback, SUV, van, taxi), as running shares
+  const CAR_MIX = [0.34, 0.63, 0.85, 0.96, 1];
   function car(x: number, z: number, yaw: number) {
-    const y = L.height(x, z), o = CR.room(), f = CR.f;
-    f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = yaw; f[o + 4] = pick(PAL.car); f[o + 5] = Math.floor(rnd() * 3); f[o + 6] = 0; f[o + 7] = 0;
-    const c = Math.abs(Math.cos(yaw)) > 0.5; solidBox(x, z, c ? 0.95 : 2.2, c ? 2.2 : 0.95, y + 1.45);
+    const y = L.height(x, z), o = CR.room(), f = CR.f, u = rnd(), k = CAR_MIX.findIndex(q => u < q), T = CAR_TYPES[k];
+    f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = yaw; f[o + 4] = pick(PAL.car); f[o + 5] = k; f[o + 6] = 0; f[o + 7] = 0;
+    const c = Math.abs(Math.cos(yaw)) > 0.5, hw = T.W / 2 + 0.03, hl = T.L / 2;
+    solidBox(x, z, c ? hw : hl, c ? hl : hw, y + T.H);
   }
   const glow = (x: number, y: number, z: number, size: number, hex: number, k: number, reach: number) => { GL.push(x, y, z, size, hex, k, reach); };
   /** lowest ground under a footprint, or NaN when any of it is (near) water */

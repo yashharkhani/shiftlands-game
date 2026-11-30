@@ -1,0 +1,23 @@
+﻿Launched image generation for all 6 car reference sheets (`car-sedan`, `car-hatch`, `car-suv`, `car-van`, `car-taxi`, `car-police`) and waiting for the results.
+Received `car-suv` status (Attempt 1 saved, regeneration hit quota limit). Waiting for the remaining 5 image generation subagents to report back.
+Received `car-van` status (Attempt 1 saved, regeneration hit quota limit). Waiting for the remaining 4 image generation subagents (`car-sedan`, `car-hatch`, `car-taxi`, `car-police`).
+Received `car-sedan` and `car-taxi` updates (first attempts saved, second attempts hit quota limit). Waiting for the final 2 subagents (`car-hatch` and `car-police`).
+Received `car-police` status (first draft saved, regeneration hit quota limit). Waiting for `car-hatch` to finish.
+Saved image files:
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_sedan_1796019024832.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_hatch_1796019026038.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_hatch_1796019048372.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_suv_1796019028631.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_van_1796019030684.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_taxi_1796019032723.jpg
+C:\Users\yashh\.gemini\antigravity-cli\brain\4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4\car_police_1796019042272.jpg
+
+Images that could not be completed cleanly (and why):
+All 6 vehicles had initial draft sheets saved (as `.jpg`), but every regeneration attempt to fix layout, orientation, scale, or background/grid defects failed with an image-generation quota error (`RESOURCE_EXHAUSTED`, HTTP 429 — capacity exhausted on the image generation model, resetting in ~2h57m35s–2h57m54s):
+
+- **`car-sedan`** ([car_sedan_1796019024832.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_sedan_1796019024832.jpg)): Draft has 5 views (an extra duplicate top view in the middle-right), the top-right top view faces left instead of right, and the bottom front/rear views are larger in scale than the top views. Regeneration hit 429.
+- **`car-hatch`** ([car_hatch_1796019026038.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_hatch_1796019026038.jpg), [car_hatch_1796019048372.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_hatch_1796019048372.jpg)): Saved drafts have the top-right top view facing left instead of right and larger front/rear views at the bottom. Regeneration hit 429.
+- **`car-suv`** ([car_suv_1796019028631.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_suv_1796019028631.jpg)): Draft includes black 2x2 grid lines, text labels (`LEFT SIDE`, `TOP`, `FRONT`, `REAR`), side and top views facing left instead of right, larger bottom front/rear views, faint ground shadows under the side-view tyres, and semi-transparent glass. Regeneration hit 429.
+- **`car-van`** ([car_van_1796019030684.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_van_1796019030684.jpg)): Draft includes thin dark 2x2 dividing grid lines, front/rear views scaled larger than the side/top views, and Sprinter-like front styling. Regeneration hit 429.
+- **`car-taxi`** ([car_taxi_1796019032723.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_taxi_1796019032723.jpg)): Draft includes thin dark 2x2 dividing grid lines, the top-right top view facing left instead of right, larger bottom front/rear views, and slightly semi-transparent windows. Regeneration hit 429.
+- **`car-police`** ([car_police_1796019042272.jpg](file:///C:/Users/yashh/.gemini/antigravity-cli/brain/4a5fcae7-cbe2-439a-8ff5-9f12b3faf6f4/car_police_1796019042272.jpg)): Draft has 5 views (an extra horizontal top view in the middle-left), the top-left side view faces left instead of right, the top-right top view faces up instead of right, and the body resembles a Dodge Charger. Regeneration hit 429.
