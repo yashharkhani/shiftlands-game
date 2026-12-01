@@ -72,11 +72,30 @@ export function createStream(group: THREE.Group, L: City, blocks: Blocks, glows:
     new Pool(0, boxGeometry(false), facade, ['iP', 'iS', 'iM'], o.low ? 16000 : 32000, 'buildings', BF),
     new Pool(1, boxGeometry(true), facade, ['iP', 'iS', 'iM'], o.low ? 5000 : 10000, 'houses', BF),
     new Pool(2, treeGeometry(), treeMaterial(), ['tP', 'tS'], o.low ? 5000 : 10000, 'trees', TF),
-    new Pool(3, carGeometry(), carMaterial(), ['cP', 'cM'], o.low ? 1500 : 3000, 'cars', CF),
+    new Pool(3, carGeometry(), carMaterial({ lod: 'far' }), ['cP', 'cM'], o.low ? 1500 : 3000, 'cars', CF),
     new Pool(4, palmGeometry(), treeMaterial(true), ['tP', 'tS'], o.low ? 2000 : 4000, 'palms', TF),
   ];
   for (const p of pools) group.add(p.mesh);
   let ax = 0, az = 0;
+  // the parked cars near the focus, in the detailed body (wheel arches, round wheels); the pool's own plain body leaves
+  // them out (the two take turns by distance in their shaders, so nothing is drawn twice or missed)
+  const NEAR = o.low ? 45 : 70, NCAP = 192, cars = pools[3], farMat = cars.mesh.material as THREE.Material, nearMat = carMaterial({ hi: true, lod: 'near' });
+  const nGeo = carGeometry(true), nP = new Float32Array(NCAP * 4), nM = new Float32Array(NCAP * 4);
+  const nPa = new THREE.InstancedBufferAttribute(nP, 4), nMa = new THREE.InstancedBufferAttribute(nM, 4);
+  nPa.setUsage(THREE.DynamicDrawUsage); nMa.setUsage(THREE.DynamicDrawUsage); nGeo.setAttribute('cP', nPa); nGeo.setAttribute('cM', nMa); nGeo.instanceCount = 0;
+  const nearMesh = new THREE.Mesh(nGeo, nearMat); nearMesh.frustumCulled = false; nearMesh.name = 'cars near'; nearMesh.renderOrder = -15; nearMesh.castShadow = nearMesh.receiveShadow = true;
+  group.add(nearMesh);
+  farMat.userData.lodR.value = nearMat.userData.lodR.value = NEAR;
+  let nearWarm = false;
+  function nearCars(fx: number, fz: number) {
+    const P = cars.arr[0], M = cars.arr[1], lx = fx - ax, lz = fz - az, r2 = (NEAR + 6) ** 2; let k = 0;
+    for (let i = 0; i < cars.n && k < NCAP; i++) { const dx = P[i * 4] - lx, dz = P[i * 4 + 2] - lz; if (dx * dx + dz * dz < r2) { nP.set(P.subarray(i * 4, i * 4 + 4), k * 4); nM.set(M.subarray(i * 4, i * 4 + 4), k * 4); k++; } }
+    if (!k && nearWarm) { nP.fill(0, 0, 4); nP[1] = -1e4; nM.fill(0, 0, 4); k = 1; } // warm-up: one out of sight, so the pipeline is built
+    nGeo.instanceCount = k;
+    for (const at of [nPa, nMa]) { at.clearUpdateRanges(); at.addUpdateRange(0, Math.max(4, k * 4)); at.needsUpdate = true; }
+    farMat.userData.lodC.value.set(lx, 0, lz); nearMat.userData.lodC.value.set(lx, 0, lz);
+    nearMesh.position.copy(cars.mesh.position);
+  }
 
   const recs: Rec[] = [], free: Rec[] = [], byKey = new Map<number, Rec>();
   function newRec(key: number): Rec {
@@ -165,13 +184,14 @@ export function createStream(group: THREE.Group, L: City, blocks: Blocks, glows:
         if (!every && performance.now() - t0 > budget) break;
       }
       for (const p of pools) p.flush();
+      nearCars(fx, fz);
       glows.commit();
       return performance.now() - t0;
     },
     /** the near ring still has work queued */
     urgent() { return qi < queue.length && queue[qi].want === 3; },
     pending() { return queue.length - qi; },
-    warm(on: boolean) { for (const p of pools) { p.warm(on); p.flush(); } },
+    warm(on: boolean) { for (const p of pools) { p.warm(on); p.flush(); } nearWarm = on; },
     live() { let n = 0; for (const r of recs) if (r.used && r.state > 0) n++; return n; },
   };
 }

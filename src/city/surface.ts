@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { float, vec3, dot, cross, normalize, abs, sign, dFdx, dFdy, positionView } from 'three/tsl';
 
-export const TEX = ['asphalt', 'brick', 'concrete', 'plaster', 'metal', 'roof', 'pavement', 'grass', 'tiles', 'facade', 'cars', 'leaves', 'palm', 'bark', 'people'] as const;
+export const TEX = ['asphalt', 'brick', 'concrete', 'plaster', 'metal', 'roof', 'pavement', 'grass', 'tiles', 'facade', 'cars', 'carmask', 'leaves', 'palm', 'bark', 'people'] as const;
 export type TexName = typeof TEX[number];
 
 let cache: Record<string, THREE.Texture> | null = null;
@@ -17,7 +17,7 @@ export function cityTextures(): Record<TexName, THREE.Texture> {
   const loader = new THREE.TextureLoader();
   for (const n of TEX) {
     const t = loader.load(`${import.meta.env.BASE_URL ?? '/'}tex/${n}.webp`);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = n === 'carmask' ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.anisotropy = 8;
     t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
     cache[n] = t;
   }

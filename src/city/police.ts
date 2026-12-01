@@ -19,7 +19,8 @@ type Kind = 'car' | 'heli' | 'boat';
 const kindOf = (n: string) => (CAR_TYPES as readonly { name: string }[]).findIndex(t => t.name === n);
 const PK = kindOf('police'), PK2 = kindOf('police-suv');
 const LIVERY = PK >= 0 ? 0 : 1, KINDS = PK >= 0 ? [PK, PK2 >= 0 ? PK2 : PK] : [0, 0];
-const SHAPES = KINDS.map(k => { const t = CAR_TYPES[k]; return { t, roof: t.stations.reduce((a, s) => (s.yt > a.yt ? s : a), t.stations[0]) }; });
+// (the light bar sits on the middle of the roof: the stations within 3 cm of its top)
+const SHAPES = KINDS.map(k => { const t = CAR_TYPES[k], st = t.stations as readonly (readonly number[])[], top = Math.max(...st.map(s => s[1])), on = st.filter(s => s[1] > top - 0.03); return { t, roof: { z: on.reduce((a, s) => a + s[0], 0) / on.length, yt: top } }; });
 const shapeOf = (slot: number) => SHAPES[slot % 2];
 const COUNT: Record<Kind, number[]> = { car: [0, 2, 3, 4, 5, 6], heli: [0, 1, 1, 2, 2, 3], boat: [0, 1, 2, 2, 3, 3] };
 const SIGHT: Record<Kind, number> = { car: 125, heli: 300, boat: 170 };
@@ -55,10 +56,10 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
   // ---------------------------------------------------------------- what is drawn
   const cars = Array.from({ length: CAP.car }, (_, i) => blank('car', i)), helis = Array.from({ length: CAP.heli }, (_, i) => blank('heli', i)), boats = Array.from({ length: CAP.boat }, (_, i) => blank('boat', i));
   const units = [...cars, ...helis, ...boats];
-  const carGeo = carGeometry(), cP = new Float32Array(CAP.car * 4), cM = new Float32Array(CAP.car * 4);
+  const carGeo = carGeometry(true), cP = new Float32Array(CAP.car * 4), cM = new Float32Array(CAP.car * 4);
   const cPa = new THREE.InstancedBufferAttribute(cP, 4), cMa = new THREE.InstancedBufferAttribute(cM, 4);
   cPa.setUsage(THREE.DynamicDrawUsage); cMa.setUsage(THREE.DynamicDrawUsage); carGeo.setAttribute('cP', cPa); carGeo.setAttribute('cM', cMa); carGeo.instanceCount = 0;
-  const carMesh = new THREE.Mesh(carGeo, carMaterial()); carMesh.frustumCulled = false; carMesh.castShadow = true; carMesh.receiveShadow = true; carMesh.name = 'police cars';
+  const carMesh = new THREE.Mesh(carGeo, carMaterial({ hi: true })); carMesh.frustumCulled = false; carMesh.castShadow = true; carMesh.receiveShadow = true; carMesh.name = 'police cars';
   const barGeo = lightBarGeometry(), lP = new Float32Array(CAP.car * 4), lF = new Float32Array(CAP.car * 4);
   const lPa = new THREE.InstancedBufferAttribute(lP, 4), lFa = new THREE.InstancedBufferAttribute(lF, 4);
   lPa.setUsage(THREE.DynamicDrawUsage); lFa.setUsage(THREE.DynamicDrawUsage); barGeo.setAttribute('lP', lPa); barGeo.setAttribute('lF', lFa); barGeo.instanceCount = 0;
@@ -314,7 +315,7 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
         const rz = ROOF.z;
         lP[i * 4] = u.x - ax + s * rz; lP[i * 4 + 1] = u.y + ROOF.yt - 0.01; lP[i * 4 + 2] = u.z - az + c * rz; lP[i * 4 + 3] = u.yaw;
         lF[i * 4] = u.phase; lF[i * 4 + 1] = u.leave ? 0 : 1;
-        if (!u.leave) for (const [lx, red] of [[0.29, 1], [-0.29, 0]]) if (flashOn(t, u.phase, red === 1)) halos.add(u.x + s * rz + c * lx, u.y + ROOF.yt + 0.12, u.z + c * rz - s * lx, 1.9, red ? 0xff2a1a : 0x2a5aff, 1.6, 900);
+        if (!u.leave) for (const [lx, red] of [[0.29, 1], [-0.29, 0]]) if (flashOn(t, u.phase, red === 1)) halos.add(u.x + s * rz + c * lx, u.y + ROOF.yt + 0.08, u.z + c * rz - s * lx, 1.9, red ? 0xff2a1a : 0x2a5aff, 1.6, 900);
       }
       if (warming && nc === 0) { nc = 1; cP.fill(0, 0, 4); cP[1] = -1e4; cM[0] = 0xffffff; cM[1] = KINDS[0]; lP.fill(0, 0, 4); lP[1] = -1e4; }
       carGeo.instanceCount = barGeo.instanceCount = nc;

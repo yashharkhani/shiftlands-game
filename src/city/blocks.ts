@@ -4,12 +4,12 @@
 // Everything is a list of instances for the shared pools (stream.ts) plus colliders (boxes and circles).
 // Items come in three levels: 1 far (big and tall things, seen to the fog), 2 mid (every building), 3 near (plant, signs,
 // furniture, cars, lamp light).
-import { G, HW, SW, LAMP_SP, Cell, Zone, RUN_HW, RUN_HL, WATER, newAxis, type City, type Roads } from './layout';
+import { G, HW, SW, LAMP_SP, RAMP, Cell, Zone, RUN_HW, RUN_HL, WATER, newAxis, type City, type Roads } from './layout';
 import { pcg, u24 } from '../world/terrain';
 import { CAR_TYPES } from './car-shapes';
 
 /** facade kinds (the box material branches on these) */
-export const K = { GLASS: 0, OFFICE: 1, BRICK: 2, CONCRETE: 3, HOUSE: 4, WAREHOUSE: 5, ROOF: 6, SIGN: 7, POLE: 8, LAMP: 9, CONTAINER: 10, PLAIN: 11, TRAFFIC: 12, PODIUM: 13, STADIUM: 14, CRANE: 15, PIER: 16, BEACON: 17, AWNING: 18, PILLAR: 19, DECK: 20, SHELTER: 21 } as const;
+export const K = { GLASS: 0, OFFICE: 1, BRICK: 2, CONCRETE: 3, HOUSE: 4, WAREHOUSE: 5, ROOF: 6, SIGN: 7, POLE: 8, LAMP: 9, CONTAINER: 10, PLAIN: 11, TRAFFIC: 12, PODIUM: 13, STADIUM: 14, CRANE: 15, PIER: 16, BEACON: 17, AWNING: 18, PILLAR: 19, DECK: 20, SHELTER: 21, RAMP: 22 } as const;
 /** floats per box: x, y (base), z, yaw, sx, sy, sz, roof height, kind, tint (0xRRGGBB), seed, lit share */
 export const BF = 12;
 /** floats per tree: x, y, z, yaw, scale, height scale, tint, kind (0 broadleaf, 1 conifer, 2 palm) */
@@ -18,6 +18,9 @@ export const TF = 8;
 export const CF = 8;
 /** floats per collider: x, z, hx (< 0: a circle of radius hz), hz, top, _ */
 export const LF = 6;
+/** floors to drive on above the ground (the viaduct's deck and ramps): x0, z0, x1, z1 (a rectangle), along z (1) or x (0),
+ *  from a0 to a1 along it, its height there ya to yb (straight between) */
+export const FLF = 9;
 
 const PAL = {
   glass: [0x5f86a8, 0x4f7f7a, 0x8a7a64, 0x6b7380, 0x3d5b78, 0x88a0b0, 0x5a6a5a],
@@ -38,7 +41,9 @@ export interface BlockData {
   car: Float32Array; nCar: number;
   /** lights: the first nGlowFar are seen from afar (beacons, floodlights), the rest are near (lamps) */
   glow: { f: Float32Array; n: number }; nGlowFar: number;
+  /** solids (LF each): x, z, half sizes (hx < 0: a circle of radius hz), top, and a bottom (0: from the ground) */
   col: Float32Array; nCol: number;
+  floor: Float32Array; nFloor: number;
 }
 export interface Feature { type: 'pier' | 'mast'; x: number; z: number; yaw: number; len: number }
 export interface BlockOpts {
@@ -73,22 +78,31 @@ export function makeBlocks(L: City, opts: BlockOpts) {
   const { SX, SZ } = L.salts;
   // ---- scratch, reused by every generation
   const B = [new Buf(BF), new Buf(BF), new Buf(BF)], H = [new Buf(BF), new Buf(BF), new Buf(BF)], TR = [new Buf(TF), new Buf(TF), new Buf(TF)], PL = [new Buf(TF), new Buf(TF), new Buf(TF)];
-  const CR = new Buf(CF), CL = new Buf(LF), GL: number[] = [];
+  const CR = new Buf(CF), CL = new Buf(LF), FL = new Buf(FLF), GL: number[] = [];
   let seedS = 1;
   const rnd = () => { seedS = (seedS + 0x6D2B79F5) | 0; let t = Math.imul(seedS ^ (seedS >>> 15), 1 | seedS); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
   let top = 0;
   let raised = 0; // 2 while placing boxes that stand on another (a tower on its podium, a crown): no shop floor (seed + 2)
   let seedAs = -1; // >= 0: the next box's seed is this instead of a random one (the viaduct deck: where its lamps stand)
-  /** a box: centre of its base at (x, y, z) */
-  function box(lv: number, x: number, y: number, z: number, sx: number, sy: number, sz: number, kind: number, tint: number, lit = 0, yaw = 0, roof = 0) {
+  /** a box: centre of its base at (x, y, z). `rise` (plain boxes, not houses): it slopes along its length (its own z),
+   *  that much higher at the far end than at the near one, half above and half below y (the viaduct, its ramps) */
+  function box(lv: number, x: number, y: number, z: number, sx: number, sy: number, sz: number, kind: number, tint: number, lit = 0, yaw = 0, roof = 0, rise = 0) {
     const b = (roof > 0 ? H : B)[lv - 1], o = b.room(), f = b.f;
-    f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = yaw; f[o + 4] = sx; f[o + 5] = sy; f[o + 6] = sz; f[o + 7] = roof;
+    f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = yaw; f[o + 4] = sx; f[o + 5] = sy; f[o + 6] = sz; f[o + 7] = roof > 0 ? roof : rise;
     const sd = rnd(); f[o + 8] = kind; f[o + 9] = tint; f[o + 10] = (seedAs >= 0 ? seedAs : sd) + raised; f[o + 11] = lit;
-    top = Math.max(top, y + sy + roof);
+    top = Math.max(top, y + sy + roof + Math.abs(rise) / 2);
   }
   function solidBox(x: number, z: number, hx: number, hz: number, topY: number) { const o = CL.room(), f = CL.f; f[o] = x; f[o + 1] = z; f[o + 2] = hx; f[o + 3] = hz; f[o + 4] = topY; f[o + 5] = 0; }
-  function solidCircle(x: number, z: number, r: number, topY: number) { const o = CL.room(), f = CL.f; f[o] = x; f[o + 1] = z; f[o + 2] = -1; f[o + 3] = r; f[o + 4] = topY; f[o + 5] = 0; }
+  function solidCircle(x: number, z: number, r: number, topY: number, bot = 0) { const o = CL.room(), f = CL.f; f[o] = x; f[o + 1] = z; f[o + 2] = -1; f[o + 3] = r; f[o + 4] = topY; f[o + 5] = bot; }
+  /** a solid that starts above the ground (the viaduct's parapets, its ramps' walls): traffic underneath passes */
+  function solidBoxB(x: number, z: number, hx: number, hz: number, bot: number, topY: number) { const o = CL.room(), f = CL.f; f[o] = x; f[o + 1] = z; f[o + 2] = hx; f[o + 3] = hz; f[o + 4] = topY; f[o + 5] = bot; }
+  /** a floor: across c0..c1 of a road line (`ns`: the N-S line x = line), from a0 to a1 along it, at ya rising to yb */
+  function floor(ns: boolean, line: number, c0: number, c1: number, a0: number, a1: number, ya: number, yb: number) {
+    const o = FL.room(), f = FL.f;
+    f[o] = ns ? line + c0 : a0; f[o + 1] = ns ? a0 : line + c0; f[o + 2] = ns ? line + c1 : a1; f[o + 3] = ns ? a1 : line + c1;
+    f[o + 4] = ns ? 1 : 0; f[o + 5] = a0; f[o + 6] = a1; f[o + 7] = ya; f[o + 8] = yb;
+  }
   let koX = 1e9, koZ = 1e9; // trees keep clear of this point (a landmark in a park)
   function tree(lv: number, x: number, z: number, s: number, kind = 0) {
     if ((x - koX) ** 2 + (z - koZ) ** 2 < 55 * 55) return;
@@ -253,6 +267,102 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     }
   }
 
+  // ---------------------------------------------------------------- the viaduct and its ramps
+  interface Ramp { s: number; aL: number; aT: number; aE: number; ac: number; lo: number; hi: number; gAt(a: number): number }
+  /** the ramp up to the viaduct beside a highway stretch (its start `t0`) on side `s`, or null: it starts after the
+   *  avenue crossing at the stretch's cell edge (the one before it for the + side, after it for the - side) and climbs
+   *  away from it (layout.ts RAMP); none where the ground along it is near the water */
+  function rampOf(ns: boolean, line: number, t0: number, s: number): Ramp | null {
+    const A = (Math.floor(t0 / G + 1e-6) + (s > 0 ? 0 : 1)) * G, cA = L.isHwy(Math.round(A / G), ns ? L.PHZ : L.PHX) ? 2 : 1;
+    const aL = A + s * (HW[cA] + SW[cA] + RAMP.GAP), aT = aL + s * RAMP.CLIMB, aE = aT + s * RAMP.FLAT, ac = s * (RAMP.IN + RAMP.OUT) / 2;
+    const gAt = (a: number) => L.height(ns ? line + ac : a, ns ? a : line + ac), hl = (a: number) => L.height(ns ? line : a, ns ? a : line);
+    for (let k = 0; k <= 10; k++) { const a = aL + (aE - aL) * k / 10; if (gAt(a) < WATER + 1.5 || hl(a) < WATER + 1.2) return null; }
+    return { s, aL, aT, aE, ac, lo: Math.min(aL, aE), hi: Math.max(aL, aE), gAt };
+  }
+  /** how far up a ramp is, 0..1, a share t of the way along its climb: steady, eased in at the foot and out at the top */
+  const ease = (t: number) => { const e = 0.2, k = 1 / (2 * e * (1 - e)); return t < e ? t * t * k : t > 1 - e ? 1 - (1 - t) * (1 - t) * k : (t - e / 2) / (1 - e); };
+  /** the parts of [a, b] outside the gaps */
+  function outside(a: number, b: number, gaps: number[][]) {
+    let parts = [[a, b]];
+    for (const [g0, g1] of gaps) parts = parts.flatMap(([p, q]) => (g1 <= p || g0 >= q ? [[p, q]] : [[p, Math.max(p, g0)], [Math.min(q, g1), q]]).filter(([u, v]) => v - u > 0.3));
+    return parts;
+  }
+  /** One stretch of the viaduct over a highway line, crossing t0 to crossing t1. The deck rises and falls with the hills
+   *  in straight pieces between heights from L.deckTop (the same at a crossing for the stretches either side: they meet),
+   *  on pillars in the median, with parapets and lamps; the ramps' parts in this stretch; and what the vehicles drive on:
+   *  floors (FL) for the deck and the ramps, solids that start above the ground (CL bottoms) for the parapets and walls,
+   *  so the road underneath is not touched. */
+  function viaduct(ns: boolean, line: number, t0: number, t1: number) {
+    const at = (across: number, along: number) => (ns ? [line + across, along] : [along, line + across]);
+    const yaw = ns ? 0 : Math.PI / 2, len = t1 - t0, np = Math.max(1, Math.round(len / 55)), KA: number[] = [], KY: number[] = [];
+    for (let k = 0; k <= np; k++) { const a = k === np ? t1 : t0 + len * k / np; KA.push(a); KY.push(L.deckTop(ns, line, a)); }
+    const deck = (a: number) => { const u = Math.min(np - 1e-9, Math.max(0, (a - t0) / len * np)), k = Math.floor(u); return KY[k] + (KY[k + 1] - KY[k]) * (u - k); };
+    const ramps = [rampOf(ns, line, t0, 1), rampOf(ns, line, t0, -1)].filter((r): r is Ramp => !!r && r.hi > t0 && r.lo < t1);
+    // where a ramp is open to the deck: from 21 m before the top of its climb (it is within about 0.6 m of the deck there,
+    // a kerb's step) to its end, so whatever comes off the deck has room to get across onto it
+    const opening = (r: Ramp) => { const a = r.aT - r.s * 21; return [Math.min(a, r.aE), Math.max(a, r.aE)]; };
+    // the deck, its floor, its parapets (open where a ramp joins it)
+    for (let k = 0; k < np; k++) {
+      const p0 = KA[k], p1 = KA[k + 1], yA = KY[k], yB = KY[k + 1], m = (p0 + p1) / 2, [mx, mz] = at(0, m);
+      seedAs = ((((Math.ceil(p0 / 48) * 48 + 24 - m) % 48) + 48) % 48) / 48; // where the deck lamps stand (facade.ts paints their light)
+      box(1, mx, (yA + yB) / 2 - 1.5, mz, 21, 1.5, p1 - p0, K.DECK, 0x8c8a86, 0, yaw, 0, yB - yA); seedAs = -1;
+      floor(ns, line, -10.5, 10.5, p0, p1, yA, yB);
+      for (const sd of [-1, 1]) for (const [q0, q1] of outside(p0, p1, ramps.filter(r => r.s === sd).map(opening))) {
+        const qa = deck(q0), qb = deck(q1), [px, pz] = at(sd * 10.3, (q0 + q1) / 2), hl = (q1 - q0) / 2;
+        box(2, px, (qa + qb) / 2, pz, 0.4, 1.0, q1 - q0, K.PLAIN, 0xa09c96, 0, yaw, 0, qb - qa);
+        solidBoxB(px, pz, ns ? 0.2 : hl, ns ? hl : 0.2, Math.min(qa, qb) + 0.25, Math.max(qa, qb) + 1.0);
+      }
+    }
+    for (let a = Math.ceil((t0 + 18) / 32) * 32; a < t1 - 12; a += 32) {
+      const [px2, pz2] = at(0, a), g = L.height(px2, pz2); if (g < WATER + 0.5) continue;
+      const yb = deck(a) - 1.5;
+      box(1, px2, g, pz2, ns ? 1.4 : 2.2, yb - g, ns ? 2.2 : 1.4, K.PILLAR, 0xb0aca4, rnd());
+      solidBox(px2, pz2, ns ? 0.7 : 1.1, ns ? 1.1 : 0.7, yb);
+    }
+    for (let a = Math.ceil(t0 / 48) * 48 + 24; a < t1; a += 48) for (const sd of [-1, 1]) {
+      if (ramps.some(r => r.s === sd && a > opening(r)[0] - 2 && a < opening(r)[1] + 2)) continue;
+      const [px2, pz2] = at(sd * 9.8, a), y = deck(a);
+      box(3, px2, y, pz2, 0.2, 6, 0.2, K.POLE, 0x3a3d42); glow(px2, y + 5.9, pz2, 3, 0xffc070, 1.2, 1500);
+    }
+    // the ramps: a slab in pieces of about 8 m, solid underneath where it is low and on pillars where it is high, walls
+    // along both edges (the inner one stops where it comes level with the deck; there the outer one angles in to meet
+    // the deck's parapet, so whatever drives straight on is led onto the deck)
+    const W = RAMP.OUT - RAMP.IN, TAPER = RAMP.FLAT - 10; // (the angled end starts 10 m after the inner wall opens)
+    for (const r of ramps) {
+      const yAt = (a: number) => { const t = Math.min(1, Math.max(0, (a - r.aL) / (r.aT - r.aL))), g = r.gAt(a); return g + (deck(a) - g) * ease(t); };
+      const lo = Math.max(r.lo, t0), hi = Math.min(r.hi, t1), n = Math.max(1, Math.ceil((hi - lo) / 8)), [o0, o1] = opening(r);
+      const tz = r.aE - r.s * TAPER; // where the outer wall starts to angle in
+      for (let k = 0; k < n; k++) {
+        const q0 = lo + (hi - lo) * k / n, q1 = lo + (hi - lo) * (k + 1) / n, ya = yAt(q0), yb = yAt(q1), m = (q0 + q1) / 2, [mx, mz] = at(r.ac, m), hl = (q1 - q0) / 2;
+        box(2, mx, (ya + yb) / 2 - 0.8, mz, W, 0.8, q1 - q0 + 0.04, K.RAMP, 0x8c8a86, 0, yaw, 0, yb - ya);
+        floor(ns, line, r.s > 0 ? 10.5 : -RAMP.OUT - 0.05, r.s > 0 ? RAMP.OUT + 0.05 : -10.5, q0, q1, ya, yb);
+        // (the walls cut exactly where the opening and the angled end begin, not at the pieces' ends)
+        for (const [w, gap] of [[RAMP.OUT - 0.12, [Math.min(tz, r.aE), Math.max(tz, r.aE)]], [RAMP.IN + 0.12, [o0, o1]]] as const) {
+          for (const [u0, u1] of outside(q0, q1, [gap as unknown as number[]])) {
+            const ua = yAt(u0), ub = yAt(u1), [wx, wz] = at(r.s * w, (u0 + u1) / 2), wl = (u1 - u0) / 2;
+            box(3, wx, (ua + ub) / 2, wz, 0.24, 0.9, u1 - u0 + 0.04, K.PLAIN, 0xa09c96, 0, yaw, 0, ub - ua);
+            solidBoxB(wx, wz, ns ? 0.12 : wl, ns ? wl : 0.12, Math.min(ua, ub) + 0.25, Math.max(ua, ub) + 0.9);
+          }
+        }
+        // underneath: solid down to the ground while it is too low to drive under (its top below the slab by what a car
+        // on the slope reaches over it: its nose, half a car length up the slope, is higher than its middle)
+        const g = Math.max(r.gAt(q0), r.gAt(q1)), y0m = Math.min(ya, yb), cut = y0m - 0.25 - 2.6 * Math.abs(yb - ya) / (q1 - q0);
+        if (cut > g + 0.5 && y0m - 0.8 - g < 2.4) solidBox(mx, mz, ns ? W / 2 : hl, ns ? hl : W / 2, cut);
+      }
+      // the angled end of the outer wall, from the ramp's outer edge to the deck's parapet (a row of posts to bump along)
+      if (tz > t0 - 1e-6 && tz < t1 + 1e-6) {
+        const c0 = r.s * (RAMP.OUT - 0.12), c1 = r.s * 10.4, [ax, az] = at(c0, tz), [bx, bz] = at(c1, r.aE);
+        const ya = deck(tz), yb = deck(Math.max(t0, Math.min(t1, r.aE))), wl = Math.hypot(bx - ax, bz - az);
+        box(3, (ax + bx) / 2, (ya + yb) / 2, (az + bz) / 2, 0.24, 0.9, wl, K.PLAIN, 0xa09c96, 0, Math.atan2(bx - ax, bz - az), 0, yb - ya);
+        for (let u = 0; u <= wl; u += 0.6) { const f = u / wl; solidCircle(ax + (bx - ax) * f, az + (bz - az) * f, 0.3, Math.max(ya, yb) + 0.9, Math.min(ya, yb) + 0.25); }
+      }
+      for (let a = Math.ceil(lo / 14) * 14 + 7; a < hi; a += 14) {
+        const [px, pz] = at(r.ac, a), g = L.height(px, pz), y = yAt(a) - 0.8; if (y - g < 2.4 || g < WATER + 0.5) continue;
+        box(1, px, g, pz, 1.1, y - g, 1.1, K.PILLAR, 0xb0aca4, rnd()); solidBox(px, pz, 0.55, 0.55, y);
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- kerbs: lamps, trees, traffic lights, parked cars
   const RS: Roads = { x: newAxis(), z: newAxis(), cx: 0, cz: 0, ex: 0, ez: 0, cell: Cell.NORMAL };
   /** one side of a block: the road line at `line` (x = line for a N-S road), the block from `t0` to `t1` along it,
@@ -263,9 +373,12 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     if (!(ns ? R.ex : R.ez)) return;
     const hw = HW[cls], at = (across: number, along: number) => (ns ? [line + dir * across, along] : [along, line + dir * across]);
     const a0 = t0 + HW[c0] + SW[c0], a1 = t1 - HW[c1] - SW[c1];
-    // lamps every LAMP_SP (the ground paints their light pools at the same places)
+    // lamps every LAMP_SP (the ground paints their light pools at the same places); none where a viaduct ramp climbs
+    // past (their arms would reach into it)
+    const rp = cls === 2 ? rampOf(ns, line, t0, dir) : null;
     for (let n = Math.ceil((a0 + 6 - LAMP_SP / 2) / LAMP_SP); ; n++) {
       const a = n * LAMP_SP + LAMP_SP / 2; if (a > a1 - 6) break;
+      if (rp && a > rp.lo - 4 && a < rp.hi + 4) continue;
       const [px, pz] = at(hw + 0.8, a), [hx, hz] = at(hw - 1.4, a), y = L.height(px, pz);
       if (y < WATER + 0.5) continue;
       box(3, px, y, pz, 0.22, 8, 0.22, K.POLE, 0x3a3d42);
@@ -316,23 +429,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     // the stretch alongside it, from crossing to crossing, so the stretches meet over the junctions)
     if (cls === 2 && dir > 0) {
       const ym = Math.max(L.height(ns ? line : t0, ns ? t0 : line), L.height(ns ? line : t1, ns ? t1 : line), L.height(ns ? line : mid, ns ? mid : line));
-      if (ym > WATER + 1) {
-        const y0 = ym + 10.5, len = t1 - t0, [dx0, dz0] = at(0, mid);
-        // the deck's seed: the first deck lamp's place along it from the middle, as a share of their 48 m spacing
-        // (facade.ts paints the lamps' pools of light on the road from it)
-        seedAs = ((((Math.ceil(t0 / 48) * 48 + 24 - mid) % 48) + 48) % 48) / 48;
-        box(1, dx0, y0, dz0, ns ? 21 : len, 1.5, ns ? len : 21, K.DECK, 0x8c8a86); seedAs = -1;
-        for (const s of [-1, 1]) { const [px2, pz2] = at(s * 10.3, mid); box(2, px2, y0 + 1.5, pz2, ns ? 0.4 : len, 1.0, ns ? len : 0.4, K.PLAIN, 0xa09c96); }
-        for (let a = Math.ceil((t0 + 18) / 32) * 32; a < t1 - 12; a += 32) {
-          const [px2, pz2] = at(0, a), g = L.height(px2, pz2); if (g < WATER + 0.5) continue;
-          box(1, px2, g, pz2, ns ? 1.4 : 2.2, y0 - g, ns ? 2.2 : 1.4, K.PILLAR, 0xb0aca4, rnd());
-          solidBox(px2, pz2, ns ? 0.7 : 1.1, ns ? 1.1 : 0.7, y0);
-        }
-        for (let a = Math.ceil(t0 / 48) * 48 + 24; a < t1; a += 48) for (const s of [-1, 1]) {
-          const [px2, pz2] = at(s * 9.8, a);
-          box(3, px2, y0 + 1.5, pz2, 0.2, 6, 0.2, K.POLE, 0x3a3d42); glow(px2, y0 + 7.4, pz2, 3, 0xffc070, 1.2, 1500);
-        }
-      }
+      if (ym > WATER + 1) viaduct(ns, line, t0, t1);
     }
     // traffic lights where two big roads cross
     for (const [end, cc] of [[t0, c0], [t1, c1]] as const) {
@@ -404,7 +501,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
   // ---------------------------------------------------------------- one block
   /** the block (bi, bj) of cell (ci, cj) as its cell divides it (see blocksOf) */
   function generate(key: number, ci: number, cj: number, bi: number, bj: number, x0: number, z0: number, x1: number, z1: number, cw: number, ce: number, cs: number, cn: number): BlockData {
-    for (const b of B) b.n = 0; for (const b of H) b.n = 0; for (const b of TR) b.n = 0; for (const b of PL) b.n = 0; CR.n = 0; CL.n = 0; GL.length = 0; top = 0;
+    for (const b of B) b.n = 0; for (const b of H) b.n = 0; for (const b of TR) b.n = 0; for (const b of PL) b.n = 0; CR.n = 0; CL.n = 0; FL.n = 0; GL.length = 0; top = 0;
     const cell = L.cellType(ci, cj), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     seedS = L.blockHash(ci * 8 + bi, 0, cj * 8 + bj, 0) | 0;
     // the buildable rectangle: inside the pavements
@@ -465,11 +562,11 @@ export function makeBlocks(L: City, opts: BlockOpts) {
       kerb(false, z0, x0, x1, 1, cs, cw, ce, zone); kerb(false, z1, x0, x1, -1, cn, cw, ce, zone);
     }
     // everything goes into one buffer (one allocation per block: fewer garbage collections while streaming), as views
-    const nG = GL.length / 7, bufs = [...B, ...H, ...TR, ...PL, CR, CL];
+    const nG = GL.length / 7, bufs = [...B, ...H, ...TR, ...PL, CR, CL, FL];
     let total = nG * 8; for (const b of bufs) total += b.n * b.w;
     const all = new Float32Array(total); let o = 0;
     const put = (b: Buf) => { const v = all.subarray(o, o + b.n * b.w); v.set(b.f.subarray(0, b.n * b.w)); o += b.n * b.w; return v; };
-    const boxV = B.map(put), houseV = H.map(put), treeV = TR.map(put), palmV = PL.map(put), carV = put(CR), colV = put(CL);
+    const boxV = B.map(put), houseV = H.map(put), treeV = TR.map(put), palmV = PL.map(put), carV = put(CR), colV = put(CL), floorV = put(FL);
     // lights: far ones first (beacons), near after, in the glow layer's layout (x, y, z, size, r, g, b, reach)
     const gf = all.subarray(o, o + nG * 8);
     for (let q = 0; q < nG; q++) {
@@ -480,7 +577,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     return {
       key, ci, cj, cx, cz, zone, top,
       box: boxV, nBox: B.map(b => b.n), house: houseV, nHouse: H.map(b => b.n), tree: treeV, nTree: TR.map(b => b.n), palm: palmV, nPalm: PL.map(b => b.n),
-      car: carV, nCar: CR.n, glow: { f: gf, n: nG }, nGlowFar: farGlows / 7, col: colV, nCol: CL.n,
+      car: carV, nCar: CR.n, glow: { f: gf, n: nG }, nGlowFar: farGlows / 7, col: colV, nCol: CL.n, floor: floorV, nFloor: FL.n,
     };
   }
 

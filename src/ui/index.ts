@@ -753,6 +753,11 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
       if (s === 'pause') ($(screens.pause.el, '.menu button') as HTMLElement).focus({ preventScroll: true });
     },
     update(dt: number, p: PlayerState, fps: number) { if (screen === 'play') updatePlay(dt, p, fps); else lastP = p; },
+    charged(cost: number, wreck: boolean) {
+      if (!(cost > 0)) return;
+      toast('gear', `${wreck ? 'Repairs' : 'Damage'} −${money(cost)}`, wreck ? 'Wrecked: the rebuild is not free' : 'That was a hard knock', 'dmg', 2600);
+      if (!reduced) { cashEl.classList.remove('dn'); void cashEl.offsetWidth; cashEl.classList.add('dn'); }
+    },
     loading(progress: number, text: string) { loadBar().style.width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + '%'; setText(loadText(), text); },
   };
   screens.loading.el.classList.add('on');

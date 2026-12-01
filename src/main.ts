@@ -5,13 +5,14 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { createTimeline, engine } from 'animejs';
 import { buildFleet } from './vehicles/fleet';
 import { Sim, setTerrain, type Input } from './vehicles/sim';
-import { Particles, makePlume, Wake } from './vehicles/fx';
+import { Particles, makePlume, makeFlame, Wake } from './vehicles/fx';
 import { makeWhole, movingParts } from './vehicles/whole';
-import { Crash } from './vehicles/crash';
+import { Crash, type Tier } from './vehicles/crash';
 import { createWorld } from './core/world-pick';
 import { createStore } from './missions/store';
 import { createMissions } from './missions';
 import { VARIANTS, createGarage, fleetSpec } from './garage';
+import { FIRE } from './garage/variants';
 import * as UIModule from './ui';
 import { createAudio } from './audio';
 import { FORMS, type Form, type PlayerState, type Actions, type Collider } from './core/contract';
@@ -78,9 +79,19 @@ function rewhole(f: Form) {
 let plumes: ReturnType<typeof makePlume>[] = [];
 const burnLight = new THREE.PointLight(0xff8a3a, 0, 26, 1.6);
 function dressJet() { const j = fleet.crafts.jet; plumes = j.nozzles.map(n => { const p = makePlume(); n.add(p.group); return p; }); j.body.add(burnLight); burnLight.position.set(0, 0.6, -4.4); }
-for (const f of FORMS) rewhole(f); dressJet();
-// a swapped craft is a new object: merge it again, and give a new jet its burners
-fleet.onReplace(form => { rewhole(form); if (form === 'jet') dressJet(); warm = Math.max(warm, 2); });
+// fire thrust: flames at the exhausts of the car and bike builds that have it (FIRE), lit while boost is held
+let flames: { form: Form; f: ReturnType<typeof makeFlame>; at: THREE.Object3D }[] = [];
+function dressFire() {
+  for (const q of flames) q.f.group.removeFromParent();
+  flames = [];
+  for (const form of ['car', 'bike'] as const) {
+    const c = fleet.crafts[form]; if (!FIRE.has(c.tag ?? form + '-stock')) continue;
+    for (const n of c.nozzles) { const f = makeFlame(form === 'bike' ? 0.85 : 1); if (form === 'car') f.group.position.z = 0.13; n.add(f.group); flames.push({ form, f, at: n }); }
+  }
+}
+for (const f of FORMS) rewhole(f); dressJet(); dressFire();
+// a swapped craft is a new object: merge it again, and give a new jet its burners (a new car or bike its flames, if it has them)
+fleet.onReplace(form => { rewhole(form); if (form === 'jet') dressJet(); if (form === 'car' || form === 'bike') dressFire(); warm = Math.max(warm, 2); });
 
 const dust = new Particles(scene, 600), sparks = new Particles(scene, 240, true), spray = new Particles(scene, 2000), wake = new Wake(scene, world.WATER + 0.035);
 // a soft dark patch under the vehicle stands in for the shadow map at the lower quality steps
@@ -107,15 +118,15 @@ const solids: Collider[] = [], solidPool: Collider[] = [], solidsAt = new THREE.
 function nearSolids() {
   if (solidsAt.distanceToSquared(sim.pos) <= 20 * 20) return;
   const src = world.solidsNear(sim.pos.x, sim.pos.z, 70);
-  for (let i = 0; i < src.length; i++) { const c = solidPool[i] ?? (solidPool[i] = { x: 0, z: 0, r: 0, top: 0 }); c.x = src[i].x; c.z = src[i].z; c.r = src[i].r; c.top = src[i].top; c.hx = src[i].hx; c.hz = src[i].hz; solids[i] = c; }
+  for (let i = 0; i < src.length; i++) { const c = solidPool[i] ?? (solidPool[i] = { x: 0, z: 0, r: 0, top: 0 }); c.x = src[i].x; c.z = src[i].z; c.r = src[i].r; c.top = src[i].top; c.hx = src[i].hx; c.hz = src[i].hz; c.bot = src[i].bot; solids[i] = c; }
   solids.length = src.length; solidsAt.copy(sim.pos);
 }
 /** no solid within `r` of a point (where to put a rebuilt boat) */
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
 const crash = new Crash(sim, fleet, {
-  ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER },
+  ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
   solids, movers: world.police?.movers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
-  onHit: (k, tier) => audio.hit?.(k, tier === 'wreck'),
+  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); },
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
   respawn(s, nx, nz) {
@@ -139,6 +150,14 @@ const crash = new Crash(sim, fleet, {
 fleet.onReplace(form => crash.refit(form)); // the garage swapped a build: the crash takes the new one's pieces
 // someone on foot hit: a thump (people never change the vehicle's physics: the crashes stay repeatable)
 world.crowd?.on(e => { if (e.type === 'hit') { audio.hit?.(Math.min(0.5, 0.08 + e.speed / 120), false); if (st.playing) world.police?.crime(e.x, e.z); } });
+/** What a crash costs, from the cash in hand (never more than there is): a hard knock a small bill, $10 to $25 by how
+ *  hard; a wreck the rebuild, $40 just past what the vehicle can take up to $215 for the worst (by crash.sev). */
+function chargeCrash(k: number, tier: Tier) {
+  if (!st.playing || (tier !== 'crash' && tier !== 'wreck')) return;
+  const bill = tier === 'wreck' ? 40 + 110 * crash.sev : 10 + 15 * clamp((k - 0.45) / 0.55, 0, 1);
+  const cost = Math.min(profile().cash, Math.round(bill / 5) * 5);
+  if (cost > 0) { store.patch({ cash: profile().cash - cost }); ui.charged?.(cost, tier === 'wreck'); }
+}
 // busted: a fine, a moment to take it in, then back on a road near by with the chase called off
 const bust = { t: 0, fine: 0 };
 world.police?.on(e => {
@@ -226,7 +245,7 @@ const touchInput: (() => { throttle: number; steer: number; pitch: number; boost
 // ---------------- input
 const keys = new Set<string>(); let override: Partial<Input> | null = null;
 const look = { yaw: 0, pitch: 0, drag: false, idle: 9 };
-const cam = { yaw: spawn.yaw, pitch: 0, dist: 7.5, h: 2.1, fov: 58 };
+const cam = { yaw: spawn.yaw, pitch: 0, dist: 7.5, h: 2.1, fov: 58, lift: 0 };
 const k = (...c: string[]) => c.some(x => keys.has(x)) ? 1 : 0;
 function input(): Input {
   if (!st.playing || st.paused || ui.capturing) return { throttle: 0, steer: 0, pitch: 0, boost: false, brake: false };
@@ -277,7 +296,7 @@ function tick(dtReal: number) {
     // harder than the vehicle can take wrecks it (src/vehicles/crash.ts)
     nearSolids(); crash.step(dt, px, pz); lap('sim', c0);
   }
-  Object.assign(player, { x: sim.pos.x, y: sim.pos.y, z: sim.pos.z, yaw: sim.yaw, pitch: sim.pitch, roll: sim.roll, speed: sim.speed, form: busy && sim.p > 0.5 ? sim.to : sim.form, busy, alt: sim.pos.y - surface(sim.pos.x, sim.pos.z), grounded: sim.grounded, onWater: sim.onWater, onRoad: sim.onRoad, boosting: sim.boost > 0.5 });
+  Object.assign(player, { x: sim.pos.x, y: sim.pos.y, z: sim.pos.z, yaw: sim.yaw, pitch: sim.pitch, roll: sim.roll, speed: sim.speed, form: busy && sim.p > 0.5 ? sim.to : sim.form, busy, alt: sim.pos.y - sim.surfAt(sim.pos.x, sim.pos.z), grounded: sim.grounded, onWater: sim.onWater, onRoad: sim.onRoad, boosting: sim.boost > 0.5 });
   if (live) {
     const c0 = performance.now(); missions.update(dt, player); lap('missions', c0);
     // the missions module keeps the record (distance, top speed, last position) in the save
@@ -297,6 +316,15 @@ function tick(dtReal: number) {
   const fly = clamp((sim.s - 0.1) / 0.8, 0, 1), power = crash.wrecked ? 0 : fly * (0.55 + 0.45 * sim.boost) + (sim.dir > 0 ? 0.25 * Math.sin(Math.PI * sim.s) : 0);
   fleet.glow.energy = Math.max(cine.energy, crash.energy); fleet.glow.burner = Math.min(1, power * 1.1); fleet.applyGlow();
   plumes.forEach(p => p.set(Math.min(1, power), sim.boost)); burnLight.intensity = power * (60 + 160 * sim.boost);
+  // fire thrust (FIRE builds): as strong as the boost, less with the throttle off; embers from each pipe
+  const fire = live && !crash.wrecked && !busy && (sim.form === 'car' || sim.form === 'bike') ? sim.boost * (inp.throttle > 0 ? 1 : 0.55) : 0;
+  for (const q of flames) {
+    const p = q.form === sim.form ? fire : 0; q.f.set(p);
+    if (p > 0.3 && dt > 1e-5 && Math.random() < dt * 28 * p) {
+      q.at.getWorldPosition(T2); T3.copy(fwd).multiplyScalar(-(5 + Math.random() * 5)).addScaledVector(fwd, sim.speed * 0.8); T3.x += (Math.random() - 0.5) * 2; T3.y += Math.random() * 1.5; T3.z += (Math.random() - 0.5) * 2;
+      sparks.emit(T2, T3, { size: 0.05, grow: -0.05, life: 0.25 + Math.random() * 0.25, alpha: 1, color: [3, 1.3, 0.35], drag: 2.5 });
+    }
+  }
 
   // ---- particles
   if (dt > 1e-5) {
@@ -311,7 +339,7 @@ function tick(dtReal: number) {
     if (sim.s > 0.05 && sim.alt < 16 && !crash.wrecked) { // downwash kicks dust (or mist) off the surface
       const n = (1 - sim.alt / 16) * (0.4 + power) * dt * 110, col = sim.depth > 0 ? MIST : SAND;
       for (let i = 0; i < n; i++) if (Math.random() < n) {
-        const a = Math.random() * 6.28, r = 1 + Math.random() * 3.5; T2.copy(sim.pos).addScaledVector(fwd, -3 - Math.random() * 6); T2.x += Math.cos(a) * r; T2.z += Math.sin(a) * r; T2.y = surface(T2.x, T2.z) + 0.2;
+        const a = Math.random() * 6.28, r = 1 + Math.random() * 3.5; T2.copy(sim.pos).addScaledVector(fwd, -3 - Math.random() * 6); T2.x += Math.cos(a) * r; T2.z += Math.sin(a) * r; T2.y = sim.surfAt(T2.x, T2.z) + 0.2;
         T3.set(Math.cos(a) * 5, 1.5 + Math.random() * 3, Math.sin(a) * 5).addScaledVector(fwd, sim.speed * 0.2);
         dust.emit(T2, T3, { size: 0.8 + Math.random(), grow: 5, life: 1.6 + Math.random() * 1.4, alpha: 0.2, color: col, drag: 1.3 });
       }
@@ -360,7 +388,8 @@ function tick(dtReal: number) {
   camera.position.set(sim.pos.x - Math.sin(a) * cd, sim.pos.y + cam.h + Math.sin(el) * cam.dist, sim.pos.z - Math.cos(a) * cd);
   const shake = live ? (sp / 190) ** 2 * 0.05 + sim.landed * 0.12 + cine.punch * 0.05 + sim.shock * 0.22 : 0;
   camera.position.x += Math.sin(frame.time * 53) * shake; camera.position.y += Math.sin(frame.time * 67 + 1) * shake;
-  camera.position.y = Math.max(camera.position.y, surface(camera.position.x, camera.position.z) + 0.55);
+  camera.position.y = Math.max(camera.position.y, sim.surfAt(camera.position.x, camera.position.z) + 0.55); // (up on the viaduct: its deck)
+  camera.position.y += carLift(dtReal);
   T2.copy(sim.pos).addScaledVector(fwd, 2.5 * (1 - co) * (1 - idle)); T2.y += 0.95 + jet * 0.5 + Math.sin(sim.pitch) * 6 * jet;
   camera.up.set(0, 1, 0); camera.lookAt(T2); camera.rotation.z += -sim.roll * 0.25 * jet;
   let fov = cam.fov;
@@ -377,7 +406,7 @@ function tick(dtReal: number) {
   blob.visible = (!world.sun.castShadow || warm > 0) && crash.state !== 'scatter';
   if (blob.visible) {
     const len = 4.6 + sim.s * 9 + sim.b * 2 - sim.k * 1.8, wid = 2.3 + sim.s * 8 + sim.b * 0.6 - sim.k * 1.3, up = clamp(1 - sim.alt / 60, 0, 1), sh = Math.hypot(world.sunDir.x, world.sunDir.z) || 1, ox = -world.sunDir.x / sh * (1.1 + sim.alt * 0.35), oz = -world.sunDir.z / sh * (1.1 + sim.alt * 0.35);
-    blob.position.set(sim.pos.x + ox, surface(sim.pos.x + ox, sim.pos.z + oz) + 0.06, sim.pos.z + oz); blob.rotation.set(sim.grounded ? -sim.pitch : 0, sim.yaw, sim.grounded ? sim.roll : 0); blob.scale.set(wid * 1.9, 1, len * 1.55);
+    blob.position.set(sim.pos.x + ox, sim.surfAt(sim.pos.x + ox, sim.pos.z + oz) + 0.06, sim.pos.z + oz); blob.rotation.set(sim.grounded ? -sim.pitch : 0, sim.yaw, sim.grounded ? sim.roll : 0); blob.scale.set(wid * 1.9, 1, len * 1.55);
     (blob.material as THREE.MeshBasicMaterial).opacity = up * up;
   }
   let c1 = performance.now(); world.update(sim.pos, dtReal, warm > 0); c1 = lap('world', c1);
@@ -388,6 +417,31 @@ function tick(dtReal: number) {
     if (ps && ps.stars > 0 && live) for (const u of ps.units) g = Math.max(g, 1 - Math.hypot(u.x - sim.pos.x, u.z - sim.pos.z) / (u.kind === 'heli' ? 500 : 320));
     audio.siren?.(g);
   }
+}
+
+/** How far the chase camera rises to keep clear of a patrol car behind the vehicle. A chasing car rams from behind, right
+ *  where the camera hangs: inside it the camera saw its light bar from within and lost the player. Points along the boom
+ *  (from 40 % of the way out to the camera) are tested against each car's box; one near a point lifts the camera so its
+ *  line to the vehicle passes over that car's roof. Smoothed: up quickly, down slowly. */
+const BOOM = [0.4, 0.6, 0.8, 1], ROOF_TOP = 2.05;
+function carLift(dt: number) {
+  const mv = world.police?.movers; let want = 0;
+  if (mv && st.camMode !== 'hood' && crash.state === 'ok') {
+    const px = sim.pos.x, pz = sim.pos.z, eye = 0.95, hNow = camera.position.y - sim.pos.y;
+    for (const m of mv) {
+      if (!m.on || Math.abs(m.x - px) > 30 || Math.abs(m.z - pz) > 30) continue;
+      const s = Math.sin(m.yaw), c = Math.cos(m.yaw);
+      for (const t of BOOM) {
+        const dx = px + (camera.position.x - px) * t - m.x, dz = pz + (camera.position.z - pz) * t - m.z;
+        const out = Math.max(Math.abs(dx * s + dz * c) - m.hz, Math.abs(dx * c - dz * s) - m.hx, 0); // how far outside its box
+        if (out >= 1.2) continue;
+        const need = eye + (ROOF_TOP + 0.4 - eye) / t; // the camera's height for its line to the vehicle to clear the roof there
+        want = Math.max(want, (need - hNow) * (1 - out / 1.2));
+      }
+    }
+  }
+  cam.lift = dampf(cam.lift, clamp(want, 0, 4), want > cam.lift ? 9 : 2.2, dt);
+  return cam.lift;
 }
 
 /** quality steps, cheapest loss first: 0 full, 1 lower resolution, 2 a soft patch instead of the shadow map, 3 no bloom, 4 lowest resolution */

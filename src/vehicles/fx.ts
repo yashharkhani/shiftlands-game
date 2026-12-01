@@ -52,6 +52,26 @@ export function makePlume() {
   return { group: g, set(p: number, boost: number) { power.value = p; core.scale.z = 0.5 + p * (0.7 + boost); outer.scale.z = 0.35 + p * (0.8 + boost * 1.3); g.visible = p > 0.01; } };
 }
 
+/** Exhaust flame, the car's and the bike's fire thrust: a short blue-white core going yellow and a longer orange tongue
+ *  going red, both flickering (scrolling noise, and a length that changes every frame). `scale`: 1 for the car's
+ *  exhausts (12 cm across), less for the bike's can. */
+export function makeFlame(scale = 1) {
+  const power = uniform(0), g = new THREE.Group();
+  const layer = (r: number, len: number, hot: boolean) => {
+    const geo = new THREE.CylinderGeometry(r, r * 0.15, len, 16, 10, true).rotateX(Math.PI / 2).translate(0, 0, -len / 2);
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const t = float(1).sub(uv().y); // 0 at the pipe -> 1 at the tip
+    const n = mx_noise_float(vec2(uv().x.mul(7), t.mul(4).sub(time.mul(16)))).mul(0.5).add(0.5);
+    const c = hot ? mix(vec3(0.55, 0.72, 1.0), vec3(1.0, 0.86, 0.45), t.mul(1.8).min(1)) : mix(vec3(1.0, 0.6, 0.15), vec3(0.9, 0.16, 0.04), t);
+    m.colorNode = c.mul(power).mul(hot ? 3.0 : 1.9).mul(n.mul(0.7).add(0.5));
+    m.opacityNode = float(1).sub(t).pow(hot ? 1.4 : 1.6).mul(power).mul(n.mul(0.5).add(0.6)).mul(hot ? 0.95 : 0.75);
+    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.renderOrder = 6; g.add(me); return me;
+  };
+  const core = layer(0.065, 0.75, true), outer = layer(0.125, 1.6, false);
+  g.scale.setScalar(scale); g.visible = false;
+  return { group: g, set(p: number) { power.value = p; const f = 0.75 + Math.random() * 0.5; core.scale.z = 0.5 + p * 0.7 * f; outer.scale.z = 0.35 + p * f; g.visible = p > 0.02; } };
+}
+
 /** Boat wake: a foam ribbon laid on the water behind the stern. It follows the path actually sailed, widens and fades with age. */
 interface WakePt { x: number; z: number; rx: number; rz: number; age: number; a: number; d: number }
 export class Wake {

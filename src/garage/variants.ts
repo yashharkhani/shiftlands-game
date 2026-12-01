@@ -34,5 +34,9 @@ export const VARIANTS: Variant[] = [
   v('jet', 3, 'jet-needle', 'Needle', 'Stretched nose, swept wings, one tall fin. Pure speed.', [1.25, 1.2, 0.95], [0x3c4149, 0x17191c, 0xff3b2f], { nose: 1.38, span: 0.86, sweep: 1.3, fins: 1 }),
 ];
 
+/** the builds with fire thrust: flames from their exhausts while boost (Shift) is held. The coupe and the sport bike
+ *  everyone starts with */
+export const FIRE = new Set(['car-stock', 'bike-stock']);
+
 export const BY_ID = new Map(VARIANTS.map(x => [x.id, x]));
 export const stockOf = (form: Form) => VARIANTS.find(x => x.form === form && x.price === 0)!;

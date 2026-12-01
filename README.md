@@ -498,8 +498,9 @@ mittens of smeared colour, and arms showed on the body's sides. Now each look ha
   (2 to 6 by stars), patrol boats on the water (1 to 3), helicopters for the jet (1 to 3). Change vehicle in front of
   them and the matching units are sent; the others drive off.
 - **The patrol cars** are our own saloon and SUV in an original police livery, taking turns: `scripts/cars.mjs` repaints
-  their photo views (white above, a navy band along the lower body edged with a reflective lime line, navy lower front
-  and rear, a black push bar), keeping the photo's light and shade and leaving the wheels and glass alone; they are car
+  their photo views (white, a royal blue band along the middle of the doors edged with thin reflective lime lines and
+  running round the bumpers, a black push bar; POLICE lettered by the shader, round 15), keeping the photo's light and
+  shade and leaving the wheels and glass alone; they are car
   types `police` and `police-suv` (parked cars never use them), with a flashing red and blue roof bar (with halos).
   Gemini's police car sheets (`docs/car-brief-police.md`, two runs, four drafts in `docs/img-src/cars/rejected`, not
   committed) all came out as a well-known real police cruiser, so none is used. They drive the street grid: at every junction the way out that ends nearest their goal, slowing for
@@ -540,9 +541,84 @@ mittens of smeared colour, and arms showed on the body's sides. Now each look ha
 - Checks: a whole job in headless Chrome (offer, hail, walk over, board, three checkpoints, drop-off, alight, result:
   "Priya got to Morford Heights, all smiles, with 2:13 to spare", $200).
 
+## Round 15: car bodies and paint (2026-12-01)
+Close up, the cars (the police most of all) looked melted: a coarse body (14 slices of 11 points), the side photo's
+wheels painted flat on the body over the real ones, paint tinted texel by texel (reflections made it speckle red and
+grey), and the plan photo's white roof bleeding down the side windows.
+- **Bodies** (`scripts/cars.mjs`, `props-geo.ts`): 40 slices along each car, closer at the bumpers, each 14 points up
+  each side and 5 across the roof, as high as the side photo, as wide as the plan photo, and narrowing up its height as
+  the front and rear photos both do. Over each wheel the body's bottom rises into an arch, and the wheel shows: a
+  16-sided cylinder just inside the body's sides, its ends the side photo's wheel. The roof's edges sit just under the
+  side photo's outline (the outline's top is the roof's middle), and each photo's colours are spread 12 texels past its
+  outline, so a body sampled just outside it is not edged in background.
+- **Near and far**: the detailed body (about 2000 triangles) draws the parked cars within 70 m of the vehicle (45 on the
+  light setting) and every police car; beyond, a plain body of 14 of the same slices (about 450). `stream.ts` copies the
+  near ones into their own instanced mesh each frame; both shaders test the same distance, so a car is drawn by one or
+  the other, never both or neither. About 45 of 850 parked cars are near at a time.
+- **Paint**: where the paint is, per photo texel, then each texel goes with the majority of its 7 x 7 neighbours (specks
+  go, lights and badges stay) and is softened; kept in `public/tex/carmask.webp`, which the shader blends like the
+  photos. The police livery is painted on that mask too (clean edges, no grey specks in the white).
+- **Which photo where**: the plan photo only on what is nearly level (roof, bonnet, boot lid), the front and rear photos
+  only on what faces them squarely; the side photo has the rest, the glass leaning in included.
+- **The police cars' livery** (asked for after the first look: the navy lower body read as black, at dusk and night most
+  of the car): white, with a royal blue band along the middle of the doors (from 33 to 49 % of the car's height) edged
+  above and below with a thin lime line, running round the front and rear bumpers; POLICE in heavy white capitals in
+  the band on the doors and in blue across the bonnet. The lettering is the shader's, from a small canvas texture: the
+  side photo paints both sides the same way round, so lettering in it would read backwards on the right; the shader
+  runs it front to back on the left and back to front on the right, so it reads left to right from either side.
+- Also fixed: the people's shader passed 17 values from vertex to pixel stage in some lighting (a police chase), over
+  WebGPU's 16, and that variant failed to build; packed into fewer.
+- Checks: `scripts/crash.mjs` 19/19; `scripts/perf.mjs low` 46 fps in the town street (47 before).
+
+## Round 16: the viaduct to drive on, fire thrust, crash costs (2026-12-01)
+- **The viaduct is a road** (`blocks.ts`, `layout.ts`, `city/index.ts`, `sim.ts`, `crash.ts`). The elevated highway
+  used to be a flat slab per stretch at its own height (steps of 4 m on average along a hilly highway, up to 14 m), and
+  nothing could drive on it: a car landing on it fell through. Now:
+  - The deck rises and falls with the hills: `L.deckTop` is 12 m over the highest ground within 75 m along the line,
+    and each stretch is built in straight pieces of about 55 m between those heights. Boxes can slope along their
+    length (a rise in the box record, sheared in the facade shader), so the deck, its parapets and the ramps are still
+    plain boxes. Stretches meet over the crossings at the same height.
+  - Ramps: after every avenue crossing (every 600 m) a ramp climbs the outer lane on each side of the highway, the +
+    side going +, the - side going -: 170 m of climb (about 7 %, eased at both ends) and 32 m level with the deck, open
+    to it. A streets crossing under the climb has at least 4.9 m of headroom. The ramp's outer wall angles in at its
+    end to meet the deck's parapet, so a car driving straight on is led onto the deck. No street lamps (their arms)
+    where a ramp climbs past; the ground leaves their light out there too.
+  - Driving on it: the deck and the ramps are floors (a list per block, like the solids). The vehicle stands on the
+    highest floor at most 1.2 m above it (`world.floorAt`), so it drives up a ramp, along the deck and off its end,
+    while underneath the street traffic is untouched. Parapets and ramp walls are solids with a bottom: only what is up
+    there meets them. Under the low part of a ramp it is solid to the ground; under the high part, pillars. A wreck up
+    there leaves its pieces on the deck.
+  - Tested: up both ramps of a N-S highway and an E-W one, along the deck and off it down the other ramp, no contact
+    at all; along the steepest stretch of a hilly deck (5.5 %), no contact.
+- **Crossroads** (asked: "still looks like a different terrain"): the lamp light on the road stopped dead 6 m short of
+  every crossing road (where the lamps stop), so at dusk and night the junction was an unlit grey patch with a hard
+  edge. Now the ground paints only the pools of lamps that stand (the three nearest places along the road), so the
+  light falls away smoothly across the junction.
+- **The camera behind a police car** (asked: a chasing car came right up and the camera was inside it): the chase
+  camera rises over any patrol car near the line from the vehicle to the camera, enough for that line to clear its
+  roof (3.8 m up with a car half a metre behind, 2.8 m at 2 m, back down smoothly).
+- **Crash costs** (asked): a hard knock costs $10 to $25 by how hard, a wreck $40 to $215 by how bad (never more than
+  the cash in hand); a red notice says so and the cash flashes red.
+- **Debris by speed** (asked: "the parts get thrown away at the same speed and in the same manner"): how bad a wreck is
+  (0 just past what the vehicle can take, 1 at 2.5 times that: the car at 58 and 144 km/h) sets how many pieces come off
+  (on the ground, 30 % just past it, from the side that hit, the rest stay as the battered shell; all of them from
+  1), how fast they leave, how high, how fast they spin, and how long the slow motion and the settling last. Measured
+  into the same wall: 60 km/h, 6 of 63 pieces off, the farthest 5.6 m; 100 km/h, 35, 22 m; 130 km/h, 53, 40 m;
+  200 km/h, all, 81 m and 15 m up. In the air everything comes apart, as before.
+- **Fire thrust** (asked: for one car and a bike): the stock coupe and the stock sport bike (`FIRE` in
+  `garage/variants.ts`) breathe fire from their exhausts while Shift is held: a blue-white core into an orange tongue,
+  flickering, with embers. Shift's boost was already there (+50 % pull, a higher top speed).
+- **The police car** (asked: "improve the quality"): a new light bar (rounded, on four feet, a chrome trim, a clear lens
+  with red and blue lamp modules taking turns and a clear middle that strobes white between); glossy, not metallic,
+  white paint; POLICE in the band across the back as well.
+- Checks: `scripts/crash.mjs` 19/19 (the boat check now steps into the scatter instead of a fixed time past it: light
+  wrecks settle sooner); a police chase to a bust, no errors; the build. Frame rate: this laptop's GPU was busy with
+  other work during the measurement, so the last commit and this one were measured in turn, twice each: 24 and 24 fps
+  against 23 and 23 in the town street (the same within the noise; 46 before on a quiet machine).
+
 ## Known weak spots
-- City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); no overpasses or bridges (the ground is one height function), so highways
-  cross streets at junctions. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round
+- City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
+  and highways cross streets at junctions underneath it. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round
   crowns. There is no GPS route: in the grid you steer by the beacon and the minimap. After a long fast travel the
   far blocks take a few seconds to fill in. Nobody has driven it by hand or looked at it on the phone. The notes below
   are about the wild world (`?world=wild`).

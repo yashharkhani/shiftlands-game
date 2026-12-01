@@ -2,7 +2,7 @@
 // and the roof light bar the patrol cars wear. The cars themselves are the parked-car models (props-geo.ts).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec3 as vec3_, sin, cos, select, time, positionGeometry, normalGeometry, transformNormalToView, normalize, varyingProperty, step, max } from 'three/tsl';
+import { Fn, attribute, float, vec2, vec3 as vec3_, sin, cos, select, time, positionGeometry, normalGeometry, transformNormalToView, normalize, varyingProperty, step, abs, fract, floor, mod, smoothstep } from 'three/tsl';
 
 const vec3: any = vec3_;
 
@@ -98,28 +98,59 @@ export function buildBoat() {
 
 // ---------------------------------------------------------------- the patrol car's roof light bar (instanced)
 /** per instance: lP (x, y, z, yaw) relative to the pool's anchor, lF (flash phase, on 0/1, _, _) */
+/** a slab with rounded corners: `w` across (x), `d` along (z), corner radius `r`, from `y0` up `h`; `bev`: rounded
+ *  top and bottom edges as well (they add `bev` above and below, and 0.8 `bev` round the sides) */
+function slab(w: number, d: number, r: number, h: number, y0: number, col: number, bev = 0) {
+  const sh = new THREE.Shape(), x = w / 2 - r, z = d / 2 - r;
+  sh.moveTo(-x, -d / 2); sh.lineTo(x, -d / 2); sh.absarc(x, -z, r, -Math.PI / 2, 0, false); sh.lineTo(w / 2, z); sh.absarc(x, z, r, 0, Math.PI / 2, false);
+  sh.lineTo(-x, d / 2); sh.absarc(-x, z, r, Math.PI / 2, Math.PI, false); sh.lineTo(-w / 2, -z); sh.absarc(-x, -z, r, Math.PI, Math.PI * 1.5, false);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev * 0.8, bevelSegments: 3, curveSegments: 5 });
+  g.rotateX(-Math.PI / 2); g.translate(0, y0, 0); g.deleteAttribute('uv');
+  return paint(g, col);
+}
+// the parts' marks in the colour attribute (the shader colours them): the lens, the chrome trim; else the black housing
+const LENS = 0xffffff, CHROME = 0x808080;
 export function lightBarGeometry() {
-  const parts: THREE.BufferGeometry[] = [box(1.18, 0.07, 0.3, 0, 0.035, 0, BLACK), box(0.5, 0.085, 0.24, 0.29, 0.11, 0, 0xff2020), box(0.5, 0.085, 0.24, -0.29, 0.11, 0, 0x2050ff)];
+  // a low bar with rounded ends on four feet: a black housing, a thin chrome trim, and a clear lens over it with the
+  // lamp modules inside (red on the right, +x, blue on the left, a clear middle); feet down to the roof's curve
+  const parts: THREE.BufferGeometry[] = [
+    slab(1.1, 0.27, 0.1, 0.035, 0.005, BLACK),
+    slab(1.116, 0.284, 0.107, 0.007, 0.034, CHROME),
+    slab(1.05, 0.226, 0.085, 0.05, 0.057, LENS, 0.016),
+  ];
+  for (const x of [0.43, -0.43]) for (const z of [0.07, -0.07]) parts.push(box(0.07, 0.075, 0.045, x, -0.03, z, BLACK));
   const m = merge(parts), g = new THREE.InstancedBufferGeometry();
   for (const k of ['position', 'normal', 'color']) g.setAttribute(k, m.attributes[k]);
   return g;
 }
 export function lightBarMaterial() {
   const P = attribute('lP', 'vec4') as any, F = attribute('lF', 'vec4') as any;
-  const vC = varyingProperty('vec3', 'lbC'), vN = varyingProperty('vec3', 'lbN'), vE = varyingProperty('vec3', 'lbE');
+  const vN = varyingProperty('vec3', 'lbN'), vP = varyingProperty('vec3', 'lbP'), vF = varyingProperty('vec2', 'lbF'), vK = varyingProperty('float', 'lbK');
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0.1 });
   m.positionNode = Fn(() => {
     const p: any = positionGeometry, n: any = normalGeometry, c = cos(P.w), s = sin(P.w), col: any = attribute('color', 'vec3');
-    // the red lamp and the blue one take turns, a double flash each
-    const ph = time.mul(7).add(F.x), red = col.x.greaterThan(0.5), blue = col.z.greaterThan(0.5).and(col.x.lessThan(0.5));
-    const a = step(float(0.2), sin(ph)).mul(step(float(0), sin(ph.mul(4)))), b = step(float(0.2), sin(ph.add(Math.PI))).mul(step(float(0), sin(ph.mul(4))));
-    vE.assign(select(red, vec3(1, 0.08, 0.05).mul(a), select(blue, vec3(0.1, 0.25, 1).mul(b), vec3(0, 0, 0))).mul(F.y).mul(9));
-    vC.assign(max(col.mul(0.35), vec3(0.02, 0.02, 0.02)));
+    vP.assign(p); vK.assign(col.x); vF.assign(vec2(F.x, F.y));
     vN.assign(vec3(c.mul(n.x).add(s.mul(n.z)), n.y, s.negate().mul(n.x).add(c.mul(n.z))));
     return vec3(P.x.add(c.mul(p.x)).add(s.mul(p.z)), P.y.add(p.y), P.z.sub(s.mul(p.x)).add(c.mul(p.z)));
   })();
   m.normalNode = transformNormalToView(normalize(vN));
-  m.colorNode = vC; m.emissiveNode = vE;
+  // the lens: lamp modules 11.8 cm long out from the clear middle, with dark gaps between; off, the red and blue are
+  // deep tinted glass. Lit: the red side, then the blue, each a quick double flash (the halos keep the same time,
+  // flashOn), the modules taking turns odd and even; the clear middle strobes white in the moment between
+  const lens = (vK as any).greaterThan(0.9), chrome = (vK as any).greaterThan(0.15).and((vK as any).lessThan(0.4));
+  const x: any = (vP as any).x, ax = abs(x), mid = ax.lessThan(0.07), red = x.greaterThan(0);
+  const q = ax.sub(0.07).div(0.118), fq = fract(q), inMod = smoothstep(float(0), float(0.07), fq).mul(smoothstep(float(1), float(0.93), fq));
+  const odd = mod(floor(q), float(2));
+  const ph = time.mul(7).add((vF as any).x), s4 = sin(ph.mul(4)), even = step(float(0), s4);
+  const turn = select(odd.greaterThan(0.5), float(1).sub(even), even);
+  const a = step(float(0.2), sin(ph)).mul(turn), b = step(float(0.2), sin(ph.add(Math.PI))).mul(turn);
+  const w = float(1).sub(step(float(0.2), sin(ph))).mul(float(1).sub(step(float(0.2), sin(ph.add(Math.PI))))).mul(even);
+  const tint = select(mid, vec3(0.42, 0.44, 0.47), select(red, vec3(0.2, 0.012, 0.01), vec3(0.012, 0.03, 0.22)));
+  const glow = select(mid, vec3(1, 0.97, 0.92).mul(w).mul(0.5), select(red, vec3(1, 0.07, 0.04).mul(a), vec3(0.1, 0.25, 1).mul(b)));
+  m.colorNode = select(lens, tint.mul(inMod.mul(0.6).add(0.4)), select(chrome, vec3(0.6, 0.62, 0.65), vec3(0.018, 0.019, 0.022)));
+  m.emissiveNode = select(lens, glow.mul(inMod).mul((vF as any).y).mul(9), vec3(0, 0, 0));
+  m.roughnessNode = select(lens, float(0.08), select(chrome, float(0.18), float(0.5)));
+  m.metalnessNode = select(chrome, float(0.9), float(0.05));
   return m;
 }
 /** is the red lamp of a bar with this phase lit now (the same rule as the shader, for the halos) */

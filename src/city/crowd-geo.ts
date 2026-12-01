@@ -14,7 +14,7 @@ export const LOOKS = PEOPLE_LOOKS as unknown as Look[];
 // numbers. The figure faces +z, feet at y = 0, about 1.75 m tall.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from 'three/webgpu';
-import { Fn, float, vec2, vec3 as vec3_, sin, cos, mix, select, normalize, floor, attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, uniformArray, pow, smoothstep, max, clamp, abs, length, texture, textureLoad, ivec2, int, cameraPosition, positionWorld } from 'three/tsl';
+import { Fn, float, vec2, vec4, vec3 as vec3_, sin, cos, mix, select, normalize, floor, attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, uniformArray, pow, smoothstep, max, clamp, abs, length, texture, textureLoad, ivec2, int, cameraPosition, positionWorld } from 'three/tsl';
 import { cityTextures } from './surface';
 import { PEOPLE_ATLAS, PEOPLE_LOOKS } from './people-looks';
 
@@ -219,7 +219,10 @@ const bit = (f: any, k: number) => floor(f.div(k)).mod(2);
 export function personMaterial() {
   const P = attribute('hP', 'vec4') as any, Q = attribute('hQ', 'vec4') as any, J1 = attribute('hJ1', 'vec4') as any, J2 = attribute('hJ2', 'vec4') as any, J3 = attribute('hJ3', 'vec4') as any, C = attribute('hC', 'vec4') as any;
   const vC = varyingProperty('vec3', 'hCol'), vN = varyingProperty('vec3', 'hNw'), vR = varyingProperty('float', 'hRough');
-  const vRP = varyingProperty('vec3', 'hRp'), vRN = varyingProperty('vec3', 'hRn'), vPt = varyingProperty('float', 'hPt'), vAO = varyingProperty('float', 'hAo'), vLk = varyingProperty('float', 'hLk'), vMr = varyingProperty('float', 'hMr'), vDF = varyingProperty('float', 'hDf'), vFr = varyingProperty('float', 'hFr'), vYaw = varyingProperty('float', 'hYaw');
+  // (looks) the rest pose and normal, for projecting the sheet's views; vA: part, look, mirrored, depth behind the slice's
+  // front; vB: the slice's front-or-back, the yaw (packed: WebGPU passes at most 16 values from vertex to pixel, and
+  // the lights and shadows take some)
+  const vRP = varyingProperty('vec3', 'hRp'), vRN = varyingProperty('vec3', 'hRn'), vA = varyingProperty('vec4', 'hA'), vB = varyingProperty('vec4', 'hB');
   const SK = uniformArray(SKIN.map(lin), 'vec4'), HR = uniformArray(HAIR.map(lin), 'vec4'), SH = uniformArray(SHOE.map(lin), 'vec4'), IN = uniformArray(INNER.map(lin), 'vec4');
   const FIT = !!fitTex;
   // per body (look, then mirrored) and side (left, right): (shoulder x y z, elbow x), (elbow y z, hip x y), (hip z, knee x y z)
@@ -236,7 +239,7 @@ export function personMaterial() {
       const vi = pmA.w.toInt(), row = body.mul(2);
       const t0 = textureLoad(fitTex!, ivec2(vi, row)) as any;
       const t1 = textureLoad(fitTex!, ivec2(vi, row.add(1))) as any;
-      p = t0.xyz; n = t1.xyz; vDF.assign(t0.w); vFr.assign(t1.w);
+      p = t0.xyz; n = t1.xyz; vA.assign(vec4(part, C.x, C.y, t0.w)); vB.assign(vec4(t1.w, P.w, 0, 0));
     }
     // (looks) the rest pose, for projecting the sheet's views
     vRP.assign(p); vRN.assign(n);
@@ -285,16 +288,15 @@ export function personMaterial() {
     const col = select(mat.lessThan(0.5), skin, select(mat.lessThan(1.5), hair, select(mat.lessThan(2.5), top, select(mat.lessThan(3.5), bot,
       select(mat.lessThan(4.5), shoe, select(mat.lessThan(5.5), mix(top, skin, shortS), select(mat.lessThan(6.5), mix(bot, skin, max(shorts, skirt)),
         select(mat.lessThan(7.5), bot, select(mat.lessThan(8.5), top, select(mat.lessThan(9.5), mix(bot, skin, skirt), mix(top, inner, jacket)))))))))));
-    vC.assign(col.mul(pmA.z));
+    if (!FIT) vC.assign(col.mul(pmA.z));
     // (looks) which part, which look
-    vPt.assign(part); vAO.assign(pmA.z); vLk.assign(C.x); vMr.assign(C.y); vYaw.assign(P.w);
-    vR.assign(select(mat.lessThan(0.5), float(0.55), select(mat.lessThan(1.5), float(0.6), select(mat.lessThan(4.5).and(mat.greaterThan(3.5)), float(0.45), float(0.88)))));
+    if (!FIT) vR.assign(select(mat.lessThan(0.5), float(0.55), select(mat.lessThan(1.5), float(0.6), select(mat.lessThan(4.5).and(mat.greaterThan(3.5)), float(0.45), float(0.88)))));
     const c = cos(P.w), s = sin(P.w);
     vN.assign(vec3(c.mul(n.x).add(s.mul(n.z)), n.y, s.negate().mul(n.x).add(c.mul(n.z))));
     return vec3(P.x.add(c.mul(p.x)).add(s.mul(p.z)), P.y.add(p.y), P.z.sub(s.mul(p.x)).add(c.mul(p.z)));
   })();
   m.normalNode = transformNormalToView(normalize(vN));
-  m.colorNode = FIT ? lookColor(vRP, vRN, vPt, vLk, vMr, vDF, vFr, vYaw) : vC;
+  m.colorNode = FIT ? lookColor(vRP, vRN, vA.x, vA.y, vA.z, vA.w, vB.x, vB.y) : vC;
   m.roughnessNode = LOOKS.length ? float(0.78) : vR;
   return m;
 }

@@ -48,6 +48,8 @@ export function buildBike(m: Mats, shape: Shape = {}): Craft {
     prim(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 20), T(-0.2, 0.38, 0.0, 0, 0, Math.PI / 2)), prim(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 20), T(0.2, 0.36, 0.14, 0, 0, Math.PI / 2))]), m.graphite, up, 'engine block');
   mesh(merge([prim(new THREE.BoxGeometry(0.36, 0.26, 0.03), T(0, 0.57, 0.41, 0.25)), ...[-0.12, -0.04, 0.04, 0.12].map(x => tube([[x, 0.62, 0.3], [x, 0.5, 0.37], [x * 0.8, 0.32, 0.33], [x * 0.5, 0.2, 0.18], [-0.04, 0.19, -0.1]], 0.017, 16, 6))]), m.titan, up, 'exhaust headers');
   mesh(merge([prim(new THREE.CylinderGeometry(0.06, 0.055, 0.38, 16), T(-0.17, 0.27, -0.38, Math.PI / 2 - 0.22, 0, 0)), prim(new THREE.CylinderGeometry(0.045, 0.06, 0.05, 16), T(-0.17, 0.315, -0.585, Math.PI / 2 - 0.22, 0, 0)), bar([-0.04, 0.19, -0.1], [-0.17, 0.23, -0.2], 0.03)]), m.titan, up, 'exhaust can');
+  // where the exhaust can ends, pointing out of it (back and a little up): the fire thrust's flame comes from here
+  const pipe = new THREE.Object3D(); pipe.name = 'exhaust outlet'; pipe.position.set(-0.17, 0.32, -0.612); pipe.rotation.x = 0.22; up.add(pipe);
   mesh(merge([...[1, -1].flatMap(sx => [bar([sx * 0.15, 0.42, -0.26], [sx * 0.26, 0.42, -0.26], 0.012), prim(rbox(0.02, 0.16, 0.09, 2, 0.006), T(sx * 0.155, 0.47, -0.25))])]), m.alu, up, 'rearsets');
   if (dirt) mesh(merge([prim(rbox(0.3, 0.018, 0.52, 2, 0.006), T(0, 0.205, 0.1, 0.06)), prim(new THREE.BoxGeometry(0.3, 0.12, 0.016), T(0, 0.26, 0.37, -0.5))]), m.alu, up, 'skid plate');
 
@@ -132,7 +134,7 @@ export function buildBike(m: Mats, shape: Shape = {}): Craft {
   const explicit = [rearW, frontW, ...up.children.filter(c => /headlamp|pannier/.test(c.name)), ...steer.children.filter(c => c.name === 'headlamp')];
   const pieces = collectPieces(root, explicit);
   return {
-    form: 'bike', root, body, pieces, nozzles: [], tips: [], rear: [rearW], stats: { parts: pieces.length, tris: countTris(root) },
+    form: 'bike', root, body, pieces, nozzles: [pipe], tips: [], rear: [rearW], stats: { parts: pieces.length, tris: countTris(root) },
     animate({ sim, w }) {
       const air = sim.grounded ? 1 : 0.3;
       body.rotation.z = Math.max(-0.82, Math.min(0.82, Math.atan(sim.latG * 0.9))) * w * air;

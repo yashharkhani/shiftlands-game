@@ -71,6 +71,7 @@ set(K.BEACON, [3, 3, 0, 0], [0.4, 0, 0, 1]);
 set(K.AWNING, [3, 3, 0, 0], [0.85, 0, 0, 0]);
 set(K.PILLAR, [3, 3, 0, 0], [0.85, 0, 0, 0]);
 set(K.DECK, [3, 3, 0, 0], [0.85, 0, 0, 0]);
+set(K.RAMP, [3, 3, 0, 0], [0.85, 0, 0, 0]);
 set(K.SHELTER, [3, 3, 0, 0], [0.08, 0, 0, 0]);
 
 /** a cheap hash of a few small integers and a seed, 0..1 */
@@ -84,15 +85,18 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
   mat.positionNode = Fn(() => {
     const g = positionGeometry, rf = attribute('roofF', 'float') as any;
     const sx = iS.x, sy = iS.y, sz = iS.z, rh = iS.w;
-    const ly = select(rf.greaterThan(0.5), select(rh.greaterThan(0.01), sy.add(g.y.sub(1).mul(rh)), sy.sub(0.2)), g.y.mul(sy));
+    // (plain boxes: rh is a rise along the box's length, the viaduct's deck and ramps: the far end that much higher)
+    const ly0 = g.y.mul(sy), ly = select(rf.greaterThan(0.5), select(rh.greaterThan(0.01), sy.add(g.y.sub(1).mul(rh)), sy.sub(0.2)), ly0.add(g.z.mul(rh)));
     const lx = g.x.mul(sx), lz = g.z.mul(sz);
-    vLoc.assign(vec3(lx, ly, lz)); vS.assign(iS); vM.assign(iM);
+    vLoc.assign(vec3(lx, select(rf.greaterThan(0.5), ly, ly0), lz)); vS.assign(iS); vM.assign(iM);
     // the roof slopes' real normal (their pitch depends on the roof height and the depth)
     const ng = normalGeometry as any;
     const nl: any = select(rf.greaterThan(0.5).and(abs(ng.z).greaterThan(0.1)), normalize(vec3(0, sz.mul(0.5), ng.z.sign().mul(rh.max(0.01)))), ng);
     vNl.assign(nl);
+    // a sloping box's top and underside lean with it (for the light; the paint keeps the unsloped normal)
+    const nw: any = select(rf.lessThan(0.5).and(abs(ng.y).greaterThan(0.5)), normalize(vec3(0, ng.y, ng.y.mul(rh).div(sz).negate())), nl);
     const c = cos(iP.w), s = sin(iP.w);
-    vN.assign(vec3(c.mul(nl.x).add(s.mul(nl.z)), nl.y, s.negate().mul(nl.x).add(c.mul(nl.z))));
+    vN.assign(vec3(c.mul(nw.x).add(s.mul(nw.z)), nw.y, s.negate().mul(nw.x).add(c.mul(nw.z))));
     return vec3(iP.x.add(c.mul(lx)).add(s.mul(lz)), iP.y.add(ly), iP.z.sub(s.mul(lx)).add(c.mul(lz)));
   })();
 
@@ -144,10 +148,10 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
   const glassCOf = () => mix(vec3(0.03, 0.04, 0.065), tc.mul(0.24), select(is(K.GLASS), float(0.7), float(0.2))).mul(mix(float(0.55), float(1.1), smoothstep(float(0.2), float(0.95), fv)));
   const sB = texture(TX.brick, tuv.div(1.8)).rgb, sC = texture(TX.concrete, tuv.div(4.8)).rgb, sP = texture(TX.plaster, tuv.div(3)).rgb, sM = texture(TX.metal, tuv.div(3.2)).rgb;
   // roof gravel; finer on the viaduct deck, where it stands in for asphalt aggregate (one sample serves both)
-  const sR = texture(TX.roof, vec2(loc.x, loc.z).div(select(is(K.DECK), float(1.1), float(5)))).rgb;
+  const sR = texture(TX.roof, vec2(loc.x, loc.z).div(select(isOf(K.DECK, K.RAMP), float(1.1), float(5)))).rgb;
   const brickT = sB.mul(mix(vec3(1, 1, 1), tc.div(vec3(0.55, 0.29, 0.21)), 0.45)), concT = sC.mul(tc.div(0.66)), plasT = sP.mul(tc.div(vec3(0.9, 0.87, 0.8))), metT = sM.mul(tc.div(0.5));
-  const texC = select(is(K.BRICK), brickT, select(isOf(K.HOUSE, K.OFFICE), plasT, select(isOf(K.WAREHOUSE, K.ROOF, K.CRANE, K.GLASS), metT, select(isOf(K.CONCRETE, K.PODIUM, K.PLAIN, K.STADIUM, K.PILLAR, K.DECK, K.PIER), concT, tc))));
-  const texH = lum(select(is(K.BRICK), sB, select(isOf(K.HOUSE, K.OFFICE), sP, select(isOf(K.WAREHOUSE, K.ROOF, K.CRANE, K.GLASS, K.CONTAINER), sM, select(isOf(K.CONCRETE, K.PODIUM, K.PLAIN, K.STADIUM, K.PILLAR, K.DECK, K.PIER), sC, vec3(0.5, 0.5, 0.5))))));
+  const texC = select(is(K.BRICK), brickT, select(isOf(K.HOUSE, K.OFFICE), plasT, select(isOf(K.WAREHOUSE, K.ROOF, K.CRANE, K.GLASS), metT, select(isOf(K.CONCRETE, K.PODIUM, K.PLAIN, K.STADIUM, K.PILLAR, K.DECK, K.RAMP, K.PIER), concT, tc))));
+  const texH = lum(select(is(K.BRICK), sB, select(isOf(K.HOUSE, K.OFFICE), sP, select(isOf(K.WAREHOUSE, K.ROOF, K.CRANE, K.GLASS, K.CONTAINER), sM, select(isOf(K.CONCRETE, K.PODIUM, K.PLAIN, K.STADIUM, K.PILLAR, K.DECK, K.RAMP, K.PIER), sC, vec3(0.5, 0.5, 0.5))))));
   const wall = texC.mul(mix(float(0.62), float(1), smoothstep(float(0), float(4), v))).toVar(); // contact shade at the foot
   // ---- the facade pictures (public/tex/facade.webp, Gemini images packed by scripts/tex.mjs): 4 x 2 slots, the bottom row
   // home window, office window, shop fronts A and B; the top row shop front C, murals A, B and C. Upper-floor panes show a
@@ -234,6 +238,11 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
   const deckRoad = mix(mix(vec3(0.075, 0.075, 0.08).mul(lum(sR).mul(0.9).add(0.55)), vec3(0.62, 0.62, 0.6), whiteL.mul(0.85)), vec3(0.62, 0.46, 0.1), yellowL.mul(0.85));
   const deckTop = is(K.DECK).and(nl.y.greaterThan(0.5));
   col3 = select(deckTop, deckRoad, col3);
+  // a ramp up to the deck: the same asphalt, a white line along each edge, darker underneath
+  const rampTop = is(K.RAMP).and(nl.y.greaterThan(0.5)), acrossR = abs(loc.x), awR = fwidth(acrossR).add(0.005);
+  const edgeR = smoothstep(float(0.08).add(awR), float(0.08).sub(awR), abs(acrossR.sub(sx.mul(0.5).sub(0.45))));
+  col3 = select(rampTop, mix(vec3(0.075, 0.075, 0.08).mul(lum(sR).mul(0.9).add(0.55)), vec3(0.62, 0.62, 0.6), edgeR.mul(0.85)), col3);
+  col3 = select(is(K.RAMP).and(nl.y.lessThan(-0.5)), tc.mul(0.45), col3);
   // the deck lamps' pools of light (lamps at both edges every 48 m, from the place blocks.ts keeps in the seed)
   const dA = abs(fract(alongD.sub(seed.mul(48)).div(48).add(0.5)).sub(0.5)).mul(48);
   const pool1 = (dc: any) => { const q = float(100).div(dA.mul(dA).add(dc.mul(dc)).add(100)); return q.mul(q.sqrt()); };

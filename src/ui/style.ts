@@ -135,6 +135,7 @@ export const CSS = `
 #h-stats{right:28px;top:22px;text-align:right;z-index:2}
 #h-stats .cash{font-size:36px;line-height:1}
 #h-stats .cash.up{animation:flash .7s}
+#h-stats .cash.dn{animation:flashdn .9s}
 #h-stats .lv{display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:8px}
 #h-stats .bar{width:150px;height:3px;background:var(--faint);position:relative}
 #h-stats .bar i{position:absolute;inset:0 auto 0 0;background:var(--hot);width:0;box-shadow:0 0 8px var(--hot);transition:width .5s}
@@ -152,6 +153,7 @@ export const CSS = `
 #h-busted b{display:block;font:800 clamp(56px,11vw,128px)/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#fff6ea;text-shadow:0 0 30px rgba(255,59,48,.75),0 0 60px rgba(59,107,255,.5)}
 #h-busted .lbl{display:inline-block;margin-top:14px;padding:6px 12px;background:var(--glass);font-size:13px}
 .sl .toast.wnt .ic{color:#ff5a4a}
+.sl .toast.dmg .ic{color:#ff5a4a}
 #h-speed{left:28px;bottom:28px;z-index:2}
 #h-speed .v{font-size:84px;line-height:.85}
 #h-speed .u{color:var(--dim);margin-left:8px;font-size:11px}
@@ -196,6 +198,7 @@ export const CSS = `
 .sl.touch kbd{display:none}
 @keyframes pulse{50%{opacity:.45}}
 @keyframes flash{0%{color:var(--done)}100%{color:var(--ink)}}
+@keyframes flashdn{0%,30%{color:#ff5a4a}100%{color:var(--ink)}}
 
 /* round 6: people, cargo, radio, result story, journal */
 .sl .av{width:34px;height:34px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 12px/1 var(--sans);letter-spacing:.02em;color:#1a0c04;text-transform:none;text-shadow:none;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18),0 0 0 2px rgba(255,246,234,.16)}

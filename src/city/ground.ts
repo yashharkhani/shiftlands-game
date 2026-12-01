@@ -11,7 +11,7 @@ import {
   Fn, float, vec2, vec3, vec4, sin, cos, abs, max, min, mix, smoothstep, normalize, length, dot, fract, step, select, fwidth, clamp, exp, floor,
   positionGeometry, positionWorld, cameraPosition, modelWorldMatrix, uniform, varyingProperty, transformNormalToView, time, fog, texture,
 } from 'three/tsl';
-import { WATER, HW, SW, LAMP_SP, RUN_HW, RUN_HL, G, type City } from './layout';
+import { WATER, HW, SW, LAMP_SP, RAMP, RUN_HW, RUN_HL, G, type City } from './layout';
 import { groundNoiseTexture } from '../world/ground-tex';
 import { makeSky } from './sky';
 import type { MoodClock } from './mood';
@@ -158,14 +158,26 @@ export function createCityGround(group: THREE.Group, scene: THREE.Scene, L: City
     const wet = smoothstep(float(WATER - 0.15), float(WATER + 0.6), y.sub(tD.g.mul(0.3)));
     col = mix(mix(vec3(0.16, 0.15, 0.13), vec3(0.24, 0.22, 0.19), fine), col, smoothstep(float(1.2), float(2.2), y)).mul(mix(float(0.5), float(1), wet));
     // ---- lamp light: pools under each lamp (both kerbs, every LAMP_SP along), merging to a glow far away
-    const pool = (dAcross: any, along: any, hw: any, near: any) => {
-      const da = abs(fract(along.sub(LAMP_SP / 2).div(LAMP_SP).add(0.5)).sub(0.5)).mul(LAMP_SP);
-      const dc = abs(dAcross.sub(hw.sub(1.4)));
-      const r2 = da.mul(da).add(dc.mul(dc));
-      return exp(r2.div(-46)).add(exp(r2.div(-320)).mul(0.28)).mul(float(1).sub(near));
+    // Only where blocks.ts stands a lamp: none within the crossing road's paving and pavement and 6 m beyond. The three
+    // nearest lamp places along the road each light their pool if a lamp stands there, so the light falls away smoothly
+    // towards a junction (it used to stop dead 6 m short of the crossing road, which left the junction an unlit grey patch
+    // with a hard edge: a different ground, it looked). dJ: the signed distance to the nearest crossing line, along the road.
+    const pool = (dAcross: any, along: any, hw: any, dJ: any, gapJ: any) => {
+      const n0 = floor(along.sub(LAMP_SP / 2).div(LAMP_SP).add(0.5)), dc = abs(dAcross.sub(hw.sub(1.4))), dc2 = dc.mul(dc);
+      let sum: any = float(0);
+      for (const k of [-1, 0, 1]) {
+        const da = n0.add(k).mul(LAMP_SP).add(LAMP_SP / 2).sub(along), r2 = da.mul(da).add(dc2);
+        sum = sum.add(exp(r2.div(-46)).add(exp(r2.div(-320)).mul(0.28)).mul(step(gapJ, abs(dJ.add(da)))));
+      }
+      return sum;
     };
-    const pX = pool(dX, z, hwX, step(dZ, hwZ.add(swZ).add(6)).mul(ez)).mul(ex).mul(cover(dX, hwX.add(swX).add(2)));
-    const pZ = pool(dZ, x, hwZ, step(dX, hwX.add(swX).add(6)).mul(ex)).mul(ez).mul(cover(dZ, hwZ.add(swZ).add(2)));
+    // (highways: blocks.ts leaves the lamps out where a ramp up to the viaduct climbs the outer lane, on the + side
+    // after each avenue, on the - side before it)
+    const R0 = HW[1] + SW[1] + RAMP.GAP - 4, R1 = HW[2] + SW[2] + RAMP.GAP + RAMP.CLIMB + RAMP.FLAT + 4;
+    const inR = (u: any) => step(float(R0), u).mul(step(u, float(R1)));
+    const noLamp = (d: any, along: any, c: any) => { const u = along.sub(floor(along.div(G)).mul(G)); return select(c.greaterThan(1.5), select(d.greaterThan(0), inR(u), inR(float(G).sub(u))), float(0)); };
+    const pX = pool(dX, z, hwX, AZ.d, hwZ.add(swZ).add(6)).mul(ex).mul(cover(dX, hwX.add(swX).add(2))).mul(float(1).sub(noLamp(AX.d, z, cx)));
+    const pZ = pool(dZ, x, hwZ, AX.d, hwX.add(swX).add(6)).mul(ez).mul(cover(dZ, hwZ.add(swZ).add(2))).mul(float(1).sub(noLamp(AZ.d, x, cz)));
     const farL = smoothstep(float(220), float(700), dist);
     const glowAvg = max(cover(dX, hwX.add(swX)).mul(ex), cover(dZ, hwZ.add(swZ)).mul(ez)).mul(0.11);
     const lampLight = mix(max(pX, pZ), glowAvg, farL).mul(MD.U.lights);

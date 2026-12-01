@@ -21,6 +21,11 @@ export const G = 600;
 /** paved half-width (kerb to centre) and the pavement beyond it, by class: street, avenue, highway */
 export const HW = [6, 10, 14], SW = [3.5, 4.5, 4];
 export const LAMP_SP = 32;
+/** The viaduct's ramps (blocks.ts builds them, the ground leaves out the lamp light where they stand). After every
+ *  avenue crossing a highway (its pavement and GAP more), one ramp on each side of the highway climbs the outer lane to
+ *  the deck: on the + side going +, on the - side going -. It climbs over CLIMB metres and runs level with the deck for
+ *  FLAT more, open to it; across, it lies from IN to OUT metres from the line. */
+export const RAMP = { GAP: 3, CLIMB: 170, FLAT: 32, IN: 10.6, OUT: 14.4 } as const;
 /** runway: half width of the paving, half length */
 export const RUN_HW = 22, RUN_HL = 470;
 /** C above this is dry land at the street ends */
@@ -137,6 +142,14 @@ export function makeCity(seed: number) {
       }
     }
     return h;
+  }
+
+  /** the viaduct's deck top at `a` along a highway line (`ns`: the N-S line x = line): 12 m over the highest ground
+   *  within 75 m along the line, so it rises and falls with the hills. blocks.ts builds it straight between these heights
+   *  (the same at a crossing for the stretches on both sides of it, so they meet) and the vehicles drive on the same */
+  function deckTop(ns: boolean, line: number, a: number) {
+    let m = -1e9; for (let s = -75; s <= 75; s += 25) m = Math.max(m, ns ? height(line, a + s) : height(a + s, line));
+    return m + 12;
   }
 
   /** how built-up, 0..1: downtown cores (one per metro cell) over a low base */
@@ -256,7 +269,7 @@ export function makeCity(seed: number) {
   return {
     seed, P, salts: { SX, SZ, SCELL, SBLK, SMET, SLOT, SNAME }, PHX, PHZ,
     // CPU
-    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, density, core, nearestRoad, blockHash,
+    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, density, core, nearestRoad, blockHash,
     // GPU
     gC, gA, gI, gAxis, gCls, gHeight, gDensity, gHwy, gBlock,
   };

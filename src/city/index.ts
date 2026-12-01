@@ -11,7 +11,7 @@
 import * as THREE from 'three/webgpu';
 import type { World, WorldOptions, Biome, Place, PlaceKind, Collider } from '../core/contract';
 import { makeCity, WATER, HW, G, RUN_HW, RUN_HL, Cell } from './layout';
-import { makeBlocks, LF } from './blocks';
+import { makeBlocks, LF, FLF } from './blocks';
 import { makeCityPlaces } from './places';
 import { createCityGround } from './ground';
 import { createStream } from './stream';
@@ -67,7 +67,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
   }
 
   // ---- solids: from the block generator (deterministic, streamed or not); reused objects
-  const pool: Collider[] = Array.from({ length: 512 }, () => ({ x: 0, z: 0, r: 0, top: 0, hx: 0, hz: 0 })), outS: Collider[] = [];
+  const pool: Collider[] = Array.from({ length: 512 }, () => ({ x: 0, z: 0, r: 0, top: 0, hx: 0, hz: 0, bot: 0 })), outS: Collider[] = [];
   function solidsNear(x: number, z: number, r: number): Collider[] {
     let n = 0;
     blocks.each(x, z, r, d => {
@@ -76,7 +76,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
         const o = k * LF, cx = f[o], cz = f[o + 1], hx = f[o + 2], hz = f[o + 3];
         const box = hx >= 0, rr = box ? Math.hypot(hx, hz) : hz;
         if ((cx - x) ** 2 + (cz - z) ** 2 > (r + rr) ** 2) continue;
-        const c = pool[n++]; c.x = cx; c.z = cz; c.r = rr; c.top = f[o + 4];
+        const c = pool[n++]; c.x = cx; c.z = cz; c.r = rr; c.top = f[o + 4]; c.bot = f[o + 5] || undefined;
         if (box) { c.hx = hx; c.hz = hz; } else { c.hx = undefined; c.hz = undefined; }
       }
     });
@@ -98,6 +98,22 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     return t;
   }
 
+  /** the viaduct's deck and ramps: the highest floor at (x, z) no more than STEP above y (what stands at y drives up onto
+   *  it; what is well below passes underneath). The + side block of a highway holds the floors of both its sides */
+  const STEP = 1.2;
+  function floorAt(x: number, z: number, y: number) {
+    let best = -Infinity;
+    blocks.each(x, z, 16, d => {
+      const f = d.floor;
+      for (let k = 0; k < d.nFloor; k++) {
+        const o = k * FLF;
+        if (x < f[o] || x > f[o + 2] || z < f[o + 1] || z > f[o + 3]) continue;
+        const a = f[o + 4] > 0.5 ? z : x, t = (a - f[o + 5]) / (f[o + 6] - f[o + 5]), h = f[o + 7] + (f[o + 8] - f[o + 7]) * t;
+        if (h <= y + STEP && h > best) best = h;
+      }
+    });
+    return best;
+  }
   // people: something solid at a point below a height (what a person knocked flying bounces off)
   const solidAt = (x: number, z: number, y: number) => {
     let hit = false;
@@ -106,7 +122,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
       const f = d.col;
       for (let k = 0; k < d.nCol && !hit; k++) {
         const o = k * LF, hx = f[o + 2];
-        if (f[o + 4] < y) continue;
+        if (f[o + 4] < y || (f[o + 5] && y < f[o + 5])) continue;
         hit = hx >= 0 ? Math.abs(f[o] - x) < hx && Math.abs(f[o + 1] - z) < f[o + 3] : (f[o] - x) ** 2 + (f[o + 1] - z) ** 2 < f[o + 3] ** 2;
       }
     });
@@ -122,7 +138,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     seed: opts.seed, group, sun: ground.sun, sunDir: ground.sunDir, WATER,
     heightAt: L.height,
     depthAt: (x, z) => WATER - L.height(x, z),
-    onRoad, biomeAt, mapColor, solidsNear, topAt,
+    onRoad, biomeAt, mapColor, solidsNear, topAt, floorAt,
     nearestRoad: (x, z) => L.nearestRoad(x, z),
     placesNear: (x: number, z: number, radius: number, kind?: PlaceKind): Place[] => places.placesNear(x, z, radius, kind),
     prepare: (x, z, radius, budget) => places.prepare(x, z, radius, budget),

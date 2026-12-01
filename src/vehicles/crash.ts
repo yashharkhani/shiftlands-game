@@ -19,10 +19,11 @@ import type { Piece } from './assemble';
 
 /** something solid standing on the ground: an upright cylinder (rock, post), or with hx/hz an axis-aligned box (a city
  *  building; r is then its bounding radius) */
-export interface Solid { x: number; z: number; r: number; top: number; hx?: number; hz?: number }
+export interface Solid { x: number; z: number; r: number; top: number; hx?: number; hz?: number; /** it starts this high (a parapet up on the viaduct) */ bot?: number }
 /** something that moves and can be knocked (traffic): a box on the ground with its own velocity and mass (t) */
 export interface Mover { x: number; z: number; yaw: number; hx: number; hz: number; vx: number; vz: number; m: number; on: boolean; hit(dvx: number, dvz: number, spin: number): void }
-export interface Ground { heightAt(x: number, z: number): number; surfaceAt(x: number, z: number): number; depthAt(x: number, z: number): number; WATER: number }
+export interface Ground { heightAt(x: number, z: number): number; surfaceAt(x: number, z: number): number; depthAt(x: number, z: number): number; WATER: number;
+  /** floors above the ground (the viaduct): the highest at (x, z) a little above y at most, or -Infinity */ floorAt?(x: number, z: number, y: number): number }
 export interface CrashOpts {
   ground: Ground; solids: Solid[]; movers?: Mover[];
   fx: { sparks: Particles; dust: Particles; spray: Particles };
@@ -48,10 +49,11 @@ const BODY: Record<Form, Body> = {
 };
 const KEYS = Object.keys(BODY.car) as (keyof Body)[], FORMS: Form[] = ['car', 'bike', 'boat', 'jet'];
 /** below BUMP (m/s into the obstacle) a contact is only a scrape. Seconds: pieces flying, flying back, safe after */
-const G = 9.81, MU = 0.35, BUMP = 2.5, SCATTER = 2.3, REBUILD = 1.35, GHOST = 1.6, MAXV = 32;
+const G = 9.81, MU = 0.35, BUMP = 2.5, REBUILD = 1.35, GHOST = 1.6;
 const SPARK = [3, 1.1, 0.3], SAND = [0.82, 0.62, 0.42], FOAM = [2.3, 2.15, 1.95];
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const lerpN = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 function rng(seed: number) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -73,6 +75,11 @@ const _box = new THREE.Box3(), _bb = new THREE.Box3(), ONE = new THREE.Vector3(1
 export class Crash {
   /** ok: driving. scatter: the pieces are flying. rebuild: they are flying back together */
   state: 'ok' | 'scatter' | 'rebuild' = 'ok';
+  /** the last wreck: how bad (0 just past what the vehicle can take, 1 at 2.5 times that, up to 1.6), and how long its
+   *  pieces are left to fly and settle before they go back (s) */
+  sev = 0; scatterT = 2.3;
+  /** the last wreck was up on a floor above the ground (the viaduct): its pieces land on the floors too */
+  private elev = false;
   /** the latest contact: how hard (m/s into the obstacle), what it counted as, and how many knocks so far */
   last = { impact: 0, tier: '' as Tier, n: 0, what: '' as '' | 'solid' | 'traffic' | 'face' | 'ground' | 'test', r: 0, h: 0 };
   /** what the contact being worked out is against: a solid (its radius and height), traffic, a steep face, the ground */
@@ -112,7 +119,7 @@ export class Crash {
   /** Once per frame, before the page works out its time step. */
   tick(dtReal: number) {
     this.since += dtReal; this.stopT = Math.max(0, this.stopT - dtReal);
-    this.timeScale = this.reduce ? 1 : (this.state === 'scatter' ? 0.28 + 0.72 * smooth(0.15, 1.1, this.since) : 1) * (this.stopT > 0 ? 0.3 : 1);
+    this.timeScale = this.reduce ? 1 : (this.state === 'scatter' ? lerpN(0.6, 0.28, Math.min(1, this.sev)) + (0.72 - lerpN(0.32, 0, Math.min(1, this.sev))) * smooth(0.15, 1.1, this.since) : 1) * (this.stopT > 0 ? 0.3 : 1);
   }
 
   /** After sim.step (px, pz: where it was before the step): find contacts, apply the impulses, start a wreck. */
@@ -146,7 +153,7 @@ export class Crash {
     const reach = Math.hypot(B.hx, B.hz) + 0.2, cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
     for (const c of this.o.solids) { // rock, buildings, towers, posts: a circle against the vehicle's box
       const dx = s.pos.x - c.x, dz = s.pos.z - c.z, lim = c.r + reach;
-      if (dx > lim || dx < -lim || dz > lim || dz < -lim || s.pos.y >= c.top) continue;
+      if (dx > lim || dx < -lim || dz > lim || dz < -lim || s.pos.y >= c.top || (c.bot !== undefined && s.pos.y + B.h < c.bot)) continue;
       if (c.hx ? this.boxBox(B, cy, sy, c.x, c.z, c.hx, c.hz!) : this.circleBox(B, cy, sy, c.x, c.z, c.r)) { this.what.what = 'solid'; this.what.r = c.r; this.what.h = c.top - g.heightAt(c.x, c.z); this.contact(B, HIT.nx, HIT.nz, HIT.depth, HIT.ax, HIT.az, null, dt); if (this.state !== 'ok') return; }
     }
     if (this.o.movers && s.alt < 2.2) for (const c of this.o.movers) { // traffic: a capsule (its length, its width) against the vehicle's box
@@ -245,8 +252,14 @@ export class Crash {
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw), cp = Math.cos(s.pitch * clamp((s.s - 0.3) / 0.45, 0, 1));
     let bx = sy * s.speed * cp + s.slip.x, bz = cy * s.speed * cp + s.slip.y, by = s.grounded ? 0 : Math.max(0, s.vy) * 0.5;
     if (nx || nz) { const vn = bx * nx + bz * nz; if (vn < 0) { bx -= 1.3 * vn * nx; bz -= 1.3 * vn * nz; } } else by = impact * 0.32;
-    const R = rng(Math.round(s.pos.x * 7) * 92821 + Math.round(s.pos.z * 7) * 68917 + FORMS.indexOf(this.form)), k = clamp(impact / B.wreck, 1, 2.2);
+    const R = rng(Math.round(s.pos.x * 7) * 92821 + Math.round(s.pos.z * 7) * 68917 + FORMS.indexOf(this.form));
+    // how bad: 0 just past what the vehicle can take, 1 at two and a half times that (the car: 58 and 144 km/h), on to 1.6.
+    // Everything scales with it: how many pieces come off, how fast they leave, how high, how fast they turn, how long the
+    // slow motion and the settling last
+    const lim = nx || nz ? B.wreck : B.land, sev = clamp((impact - lim) / (lim * 1.5), 0, 1.6), s1 = Math.min(1, sev), more = Math.max(0, sev - 1) / 0.6; // (a touchdown: against the landing it can take)
+    this.sev = sev; this.scatterT = 1.7 + 0.6 * s1 + 0.5 * more;
     const cx = s.pos.x, cyy = s.pos.y + B.h * 0.5, cz = s.pos.z;
+    this.elev = s.pos.y > this.o.ground.heightAt(cx, cz) + 2;
     this.live = this.bits[this.form];
     for (const b of this.live) {
       const node = b.piece.node;
@@ -254,14 +267,26 @@ export class Crash {
       b.O.makeTranslation(-b.c.x, -b.c.y, -b.c.z).multiply(node.matrixWorld); b.Oi.copy(b.O).invert();
       this.boxOf(node).getSize(b.ext).multiplyScalar(0.5).max(MIN_EXT);
       b.thin = b.ext.x <= b.ext.y && b.ext.x <= b.ext.z ? 0 : b.ext.y <= b.ext.z ? 1 : 2;
-      // each piece leaves with the vehicle's bounce, thrown out from the middle and up, turning about a random axis
+    }
+    // on the ground a lighter crash breaks off only some pieces: those on the side that hit (underneath, for a touchdown),
+    // a little at random; the rest stay where they are, the battered shell. In the air (or the jet) everything comes apart.
+    const onGround = s.grounded && this.form !== 'jet', reach = Math.max(B.hx, B.hz);
+    const off = onGround ? Math.ceil(this.live.length * (0.3 + 0.7 * s1)) : this.live.length;
+    const rank = this.live.map(b => ({ b, k: (nx || nz ? -((b.c.x - cx) * nx + (b.c.z - cz) * nz) / reach : (cyy - b.c.y) / B.h) + R() * 0.6 }));
+    rank.sort((a, b) => b.k - a.k);
+    const loose = new Set(rank.slice(0, off).map(r => r.b));
+    const maxV = 16 + 12 * s1 + 6 * more, jig = 0.5 + sev, up = 0.6 + 1.5 * sev, turn = 0.4 + 0.75 * sev;
+    for (const b of this.live) {
+      const node = b.piece.node;
+      b.q.identity(); b.wet = false; b.home = false; node.matrixAutoUpdate = false; node.visible = true;
+      if (!loose.has(b)) { b.v.set(0, 0, 0); b.w.set(0, 0, 0); b.still = 1; continue; } // stays on the shell, where it was
+      // each loose piece leaves with the vehicle's bounce, thrown out from the middle and up, turning about a random axis
       _a.set(b.c.x - cx, b.c.y - cyy + 0.4, b.c.z - cz); if (_a.lengthSq() < 1e-6) _a.set(R() - 0.5, 1, R() - 0.5); _a.normalize();
-      const out = (2 + R() * 5) * k;
-      b.v.set(bx * (0.55 + R() * 0.4) + _a.x * out + (R() - 0.5) * 2, by * (0.6 + R() * 0.6) + _a.y * out * 0.6 + (1.5 + R() * 4) * Math.sqrt(k), bz * (0.55 + R() * 0.4) + _a.z * out + (R() - 0.5) * 2);
-      if (b.v.lengthSq() > MAXV * MAXV) b.v.setLength(MAXV);
-      b.w.set(R() - 0.5, R() - 0.5, R() - 0.5).normalize().multiplyScalar((3 + R() * 9) / (0.4 + b.ext.length()));
-      b.q.identity(); b.wet = false; b.still = 0; b.home = false;
-      node.matrixAutoUpdate = false; node.visible = true;
+      const out = (1 + R() * 3) * (0.8 + 2.6 * sev);
+      b.v.set(bx * (0.55 + R() * 0.4) + _a.x * out + (R() - 0.5) * 2 * jig, by * (0.6 + R() * 0.6) + _a.y * out * 0.6 + (0.8 + R() * 2.5) * up, bz * (0.55 + R() * 0.4) + _a.z * out + (R() - 0.5) * 2 * jig);
+      if (b.v.lengthSq() > maxV * maxV) b.v.setLength(maxV);
+      b.w.set(R() - 0.5, R() - 0.5, R() - 0.5).normalize().multiplyScalar((3 + R() * 9) / (0.4 + b.ext.length()) * turn);
+      b.still = 0;
     }
     this.near.length = 0; for (const c of this.o.solids) if (Math.abs(c.x - cx) < 90 && Math.abs(c.z - cz) < 90) this.near.push(c); // what the pieces can land against
     s.speed = 0; s.slip.set(0, 0); s.spin = s.vy = s.stun = s.landed = s.latG = s.accel = 0; s.shock = 1;
@@ -295,7 +320,7 @@ export class Crash {
       }
       this.centre.divideScalar(Math.max(1, this.live.length));
       this.energy = 0.8 * Math.exp(-2 * this.t);
-      if (this.t >= SCATTER) this.startRebuild();
+      if (this.t >= this.scatterT) this.startRebuild();
     }
     if (this.state === 'rebuild') {
       this.flyHome(dt); this.energy = 0.9 * Math.sin(Math.PI * clamp(this.t / REBUILD, 0, 1));
@@ -318,7 +343,7 @@ export class Crash {
         b.wet = touch = true; v.y += (G + (g.WATER + low * 0.3 - c.y) * 16) * dt; v.multiplyScalar(Math.exp(-2.2 * dt)); b.w.multiplyScalar(Math.exp(-1.4 * dt)); // buoyancy holds its weight, then springs it to the float line
       }
     } else {
-      const h = g.heightAt(c.x, c.z);
+      const h = this.elev && g.floorAt ? Math.max(g.heightAt(c.x, c.z), g.floorAt(c.x, c.z, c.y - low)) : g.heightAt(c.x, c.z);
       if (c.y - low < h) {
         c.y = h + low; touch = true;
         _a.set(-(g.heightAt(c.x + 0.5, c.z) - g.heightAt(c.x - 0.5, c.z)), 1, -(g.heightAt(c.x, c.z + 0.5) - g.heightAt(c.x, c.z - 0.5))).normalize(); // the ground's normal
@@ -336,7 +361,7 @@ export class Crash {
       b.w.multiplyScalar(Math.exp(-3 * dt));
     }
     for (const so of this.near) { // rock and walls stop pieces too
-      if (c.y - low > so.top) continue;
+      if (c.y - low > so.top || (so.bot !== undefined && c.y + low < so.bot)) continue;
       if (so.hx) { // a box: out through the nearer side
         const dx = c.x - so.x, dz = c.z - so.z, fx = so.hx + 0.2 - Math.abs(dx), fz = so.hz! + 0.2 - Math.abs(dz);
         if (fx > 0 && fz > 0) {

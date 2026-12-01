@@ -39,7 +39,7 @@ export class Sim {
   private get tn() { return this.tune[this.busy && this.p > 0.5 ? this.to : this.form]; }
   constructor() { this.reset(); }
   reset(x = 0, z = 0, yaw = 0) {
-    this.pos.set(x, 0, z); this.pos.y = this.surfAt(x, z); this.yaw = yaw;
+    this.pos.set(x, 0, z); this.pos.y = this.surfAt(x, z, -Infinity); this.yaw = yaw;
     this.pitch = this.roll = this.speed = this.vy = 0; this.grounded = true; this.hold = false;
     this.slip.set(0, 0); this.spin = this.stun = this.shock = 0; this.justLanded = false;
     this.steer = this.latG = this.accel = this.landed = this.boost = this.plane = this.afloat = this.wheelSpin = 0; this.susp.fill(0); // a fresh start: nothing carried over
@@ -47,7 +47,7 @@ export class Sim {
   }
   /** put it down somewhere without changing what it is (after a wreck). y: a height in the air, or leave it out for the surface */
   place(x: number, z: number, yaw: number, y?: number, speed = 0) {
-    this.pos.set(x, y ?? this.surfAt(x, z), z); this.yaw = yaw; this.speed = speed; this.vy = 0; this.pitch = this.roll = 0;
+    this.pos.set(x, y ?? this.surfAt(x, z, -Infinity), z); this.yaw = yaw; this.speed = speed; this.vy = 0; this.pitch = this.roll = 0;
     this.grounded = y === undefined; this.alt = this.pos.y - this.surfAt(x, z);
     this.slip.set(0, 0); this.spin = this.stun = 0; this.latG = this.accel = this.landed = 0;
   }
@@ -75,8 +75,9 @@ export class Sim {
     this.p += dtReal / (this.form === 'jet' || this.to === 'jet' ? DUR_JET : DUR_SURF);
     if (this.p >= 1) { this.form = this.to; this.p = 0; if (this.next && this.next !== this.form) this.to = this.next; this.next = null; }
   }
-  /** the surface the vehicle rests on: the ground, or the water once it is deep enough to float */
-  surfAt(x: number, z: number) { return Math.max(heightAt(x, z), T.WATER - this.draft); }
+  /** the surface the vehicle rests on: the ground, or the water once it is deep enough to float, or a floor above the
+   *  ground (the viaduct's deck and ramps) it is on, or level with (`y`: how high it is; -Infinity: the ground only) */
+  surfAt(x: number, z: number, y = this.pos.y) { const g = Math.max(heightAt(x, z), T.WATER - this.draft); return T.floorAt ? Math.max(g, T.floorAt(x, z, y)) : g; }
 
   step(dt: number, inp: Input) {
     // flight weight: how much of the jet model is active (wings carry weight only once they are out)

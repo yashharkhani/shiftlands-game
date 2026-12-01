@@ -24,6 +24,9 @@ export interface Terrain {
   depthAt(x: number, z: number): number;
   /** true on the paved surface of a road */
   onRoad(x: number, z: number): boolean;
+  /** (city) the highest floor above the ground at a point (the viaduct's deck and ramps) that something at height y stands
+   *  on: at most a little above y. -Infinity where there is none */
+  floorAt?(x: number, z: number, y: number): number;
 }
 export type Biome = 'desert' | 'grassland' | 'forest' | 'alpine' | 'coast';
 export type PlaceKind = 'town' | 'dock' | 'airstrip' | 'peak' | 'landmark';
@@ -32,7 +35,8 @@ export interface Place { id: string; kind: PlaceKind; name: string; x: number; z
 /** nearest point on the road network */
 export interface RoadHit { dist: number; x: number; z: number; /** heading along the road at that point */ yaw: number }
 export interface Collider { x: number; z: number; r: number; /** world height of its top; above that you pass over */ top: number;
-  /** (city) when set, an axis-aligned box of these half extents centred on (x, z); r is then its bounding radius */ hx?: number; hz?: number }
+  /** (city) when set, an axis-aligned box of these half extents centred on (x, z); r is then its bounding radius */ hx?: number; hz?: number;
+  /** (city) when set, it starts this high (a parapet up on the viaduct): below that you pass under */ bot?: number }
 export interface World extends Terrain {
   readonly seed: number;
   /** everything the world draws; already added to the scene by createWorld */
@@ -305,6 +309,8 @@ export interface UI {
   readonly capturing: boolean;
   /** the garage screen shows a vehicle on a turntable; main.ts renders this object when the screen is 'garage' */
   readonly previewId: string | null;
+  /** (crashes) a repair bill was just taken from the cash: say so, and the cash flashes */
+  charged?(cost: number, wreck: boolean): void;
 }
 export interface UIDeps { world: World; missions: Missions; store: Store; garage: Garage; variants: Variant[]; actions: Actions }
 // src/ui/index.ts must export:  createUI(root: HTMLElement, deps: UIDeps): UI

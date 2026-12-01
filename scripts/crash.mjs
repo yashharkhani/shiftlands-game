@@ -121,7 +121,8 @@ const WP = await ev(([x, z]) => window.__t.water(x, z), start);
 if (WP) {
   r = await ev(([x, z]) => { const m = window.__m; m.set({ at: [x, z, 0], speed: 14, input: { throttle: 0.5, steer: 0, pitch: 0, boost: false, brake: false } }); window.__t.steps(60); m.set({ wreck: 15 }); return window.__t.state(); }, WP);
   out('boat wreck', r, r.tier === 'wreck' && r.form === 'boat');
-  r = await ev(() => window.__t.steps(150)); await shot('8-boat-wreck');
+  // (a light wreck settles sooner: step a second into the scatter, not a fixed time past it)
+  r = await ev(() => { const m = window.__m; let i = 0; while (m.crash.state === 'scatter' && i++ < 60) m.set({ step: 1 }); return window.__t.state(); }); await shot('8-boat-wreck');
   r.debris = await ev(() => { const m = window.__m; let d = null; while (m.crash.state === 'scatter') { d = window.__t.debris(); m.set({ step: 1 }); } return d; }); // as they lie when the rebuild starts
   out('boat pieces float', r, r.debris.sunk === 0);
   r = await ev(() => window.__t.finish()); out('boat rebuilt on the water', r, r.crash === 'ok' && r.home && r.form === 'boat' && r.water > 1);
