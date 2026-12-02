@@ -207,6 +207,7 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
 
   let fresh = 2, lastX = 1e9, lastZ = 1e9, want = 0, wantT = 0, ax = 0, az = 0, hidden = false;
   let sigT = 0; // the signals' clock (TSL time, as the poles and the traffic read it)
+  const grid = new Map<number, Person[]>();
   const cam = new THREE.Vector3(), look = new THREE.Vector3();
   function step(p: Person, dt: number, pl: PlayerState, hl: number, hw: number, ground: boolean, moved: number) {
     // ---- on foot
@@ -253,6 +254,11 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
         const out = (hw + 0.3 - Math.abs(lx)) * (lx >= 0 ? 1 : -1);
         p.ox += c * out; p.oz -= s * out;
         return;
+      }
+      // a vehicle tearing along the pavement (or a plaza) towards them: everyone in front of it runs, not only whoever
+      // it is about to hit
+      if (!pl.onRoad && p.fare !== 2 && p.st !== St.FLEE && Math.abs(sp) > 8 && (sp > 0 ? lz : -lz) > 0 && (sp > 0 ? lz : -lz) < 16 + Math.abs(sp) * 0.4 && Math.abs(lx) < hw + 4) {
+        p.phone = false; setFlee(p, pl.x, pl.z, 4 + Math.random() * 3);
       }
       if (p.dodge <= 0 && p.fare !== 2 && Math.abs(sp) > 5 && Math.abs(lx) < hw + 1.4) {
         const ahead = sp > 0 ? lz - hl : -lz - hl, tti = ahead / Math.abs(sp);
@@ -370,6 +376,17 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
       p.fare = 0; p.st = St.WALK; p.speed = p.walk; p.t = 0; toCorner(p);
     },
     on(cb: (e: CrowdEvent) => void) { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
+    /** something loud and frightening at (x, z) (a crash, a wreck): people within r run from it (the nearer, the surer) */
+    panic(x: number, z: number, r: number) {
+      for (const p of people) { if (!p.on || p.fare) continue; const d = Math.hypot(p.x + p.ox - x, p.z + p.oz - z); if (d < r && Math.random() < 1.2 - d / r) setFlee(p, x, z, 5 + Math.random() * 4); }
+    },
+    /** who saw something at (x, z) within r: the nearest one stops to phone it in; how many saw it */
+    witness(x: number, z: number, r: number) {
+      let n = 0, best: Person | null = null, bd = Infinity;
+      for (const p of people) { if (!p.on || p.fare || !(p.st === St.WALK || p.st === St.IDLE || p.st === St.FLEE)) continue; const d = Math.hypot(p.x + p.ox - x, p.z + p.oz - z); if (d < r) { n++; if (d < bd) { bd = d; best = p; } } }
+      if (best) { best.st = St.IDLE; best.t = 6; best.phone = true; best.yaw = Math.atan2(x - best.x, z - best.z); }
+      return n;
+    },
     update(dt: number, pl: PlayerState, camera: THREE.Camera) {
       camera.getWorldPosition(cam); sigT = (time as unknown as { value: number }).value;
       const high = cam.y - L.height(cam.x, cam.z) > 130;
@@ -391,6 +408,28 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
         if (make(qx, qz, w0)) live++;
       }
       if (fresh > 0) fresh = live >= want * 0.9 ? 0 : fresh - Math.max(dt, 1 / 60);
+      // ---- room for each other: walkers within a metre step apart, each to their own right (so two coming face to face
+      // pass, and a crowd does not walk through itself); the push goes into the offset they walk off again
+      if (dt > 0) {
+        grid.clear();
+        for (const p of people) if (p.on && (p.st === St.WALK || p.st === St.IDLE || p.st === St.FLEE) && !p.fare) {
+          const k = Math.floor((p.x + p.ox) / 2) * 65536 + Math.floor((p.z + p.oz) / 2); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(p);
+        }
+        for (const p of people) {
+          if (!p.on || !(p.st === St.WALK || p.st === St.IDLE || p.st === St.FLEE) || p.fare) continue;
+          const px = p.x + p.ox, pz = p.z + p.oz, gx = Math.floor(px / 2), gz = Math.floor(pz / 2), fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+          for (let a = gx - 1; a <= gx + 1; a++) for (let b = gz - 1; b <= gz + 1; b++) {
+            const l = grid.get(a * 65536 + b); if (!l) continue;
+            for (const q of l) {
+              if (q === p) continue;
+              let nx = px - (q.x + q.ox), nz = pz - (q.z + q.oz); const d = Math.hypot(nx, nz); if (d >= 1 || d < 1e-4) continue;
+              nx /= d; nz /= d;
+              if (Math.abs(nx * fx + nz * fz) > 0.6 && p.st !== St.IDLE) { nx = fz; nz = -fx; } // face to face: step right, not back
+              const k = (1 - d) * 5 * dt; p.ox += nx * k; p.oz += nz * k;
+            }
+          }
+        }
+      }
       // ---- move them, and drop whoever is left behind
       const [hl, hw] = DIM[pl.form], ground = pl.alt < (pl.form === 'jet' ? 2.5 : 1.6) && !pl.busy, moved = pl.speed * dt;
       for (const p of people) {

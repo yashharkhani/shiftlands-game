@@ -130,7 +130,7 @@ const shop = { t: 0, said: false };
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
   solids, movers: allMovers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
-  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); },
+  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); witnessCrash(tier); },
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
   respawn(s, nx, nz) {
@@ -154,6 +154,15 @@ const crash = new Crash(sim, fleet, {
 fleet.onReplace(form => crash.refit(form)); // the garage swapped a build: the crash takes the new one's pieces
 // someone on foot hit: a thump (people never change the vehicle's physics: the crashes stay repeatable)
 world.crowd?.on(e => { if (e.type === 'hit') { audio.hit?.(Math.min(0.5, 0.08 + e.speed / 120), false); if (st.playing) world.police?.crime(e.x, e.z); } });
+/** A hard knock or a wreck frightens the people round it; a car rammed hard, with someone there to see it, is phoned in to
+ *  the police a few seconds later (a witness stops to call) */
+const report = { t: 0, x: 0, z: 0 };
+function witnessCrash(tier: Tier) {
+  if (!st.playing || (tier !== 'crash' && tier !== 'wreck')) return;
+  const x = sim.pos.x, z = sim.pos.z, c = world.crowd;
+  c?.panic?.(x, z, tier === 'wreck' ? 45 : 25);
+  if (crash.last.what === 'traffic' && report.t <= 0 && (c?.witness?.(x, z, 40) ?? 0) > 0) { report.t = 3; report.x = x; report.z = z; }
+}
 /** What a crash costs, from the cash in hand (never more than there is): a hard knock a small bill, $10 to $25 by how
  *  hard; a wreck the rebuild, $40 just past what the vehicle can take up to $215 for the worst (by crash.sev). */
 function chargeCrash(k: number, tier: Tier) {
@@ -313,6 +322,7 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  if (report.t > 0 && live && (report.t -= dtReal) <= 0) { world.police?.crime(report.x, report.z); ui.notice?.('bolt', 'A witness called the police', 'Someone saw you ram that car', 'wnt'); }
   // a respray shop: onto its forecourt slowly, on wheels. Wanted, and they cannot see you: they lose you, for cash.
   // Punctured tyres are mended either way
   if (live && (shop.t -= dtReal) <= 0 && world.shopsNear && (sim.form === 'car' || sim.form === 'bike') && !busy) {

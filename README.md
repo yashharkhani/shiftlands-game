@@ -651,6 +651,12 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   ($40). Patrol cars still grow from two to six with the stars. Tested: four stars on the spawn's highway, the
   roadblock and strip went up 200 m ahead; over the strip, punctured; a helicopter with its light came; a respray took
   $340 and cleared four stars and the tyres.
+- **Stage 4, people react** (`city/crowd.ts`): a vehicle tearing along the pavement or a plaza makes everyone in front
+  of it run, not only whoever it is about to hit (17 ran from a car on the pavement at 45 km/h); a hard knock or a
+  wreck sends the people round it running (22 of 36 within 45 m of a wreck); a car rammed hard with someone there to
+  see it is phoned in: the nearest witness stops to call, and three seconds later the police come. People give each
+  other room: walkers within a metre step apart, each to their own right, so two coming face to face pass (pairs
+  closer than 0.45 m among 210 walkers: about 14 before, 0 to 3 now).
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),

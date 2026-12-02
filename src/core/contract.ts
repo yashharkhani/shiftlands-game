@@ -126,6 +126,10 @@ export interface Crowd {
   on(cb: (e: CrowdEvent) => void): () => void;
   /** how many people are out now */
   readonly count: number;
+  /** something frightening at a point (a crash): people within r run from it */
+  panic?(x: number, z: number, r: number): void;
+  /** who saw something at a point within r (the nearest stops to phone it in); how many */
+  witness?(x: number, z: number, r: number): number;
   /** (taxi) someone waiting on the kerb nearest a point, waving; their id, or -1 when nobody could be put there */
   hail?(x: number, z: number): number;
   /** (taxi) the fare walks to the vehicle at (x, z); true once they are beside it */
