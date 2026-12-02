@@ -151,6 +151,8 @@ export interface PlayerState {
   form: Form; /** true while it is being rebuilt into another form */ busy: boolean;
   /** height above the surface (ground or water) */ alt: number;
   grounded: boolean; onWater: boolean; onRoad: boolean; boosting: boolean;
+  /** how whole the vehicle is, 0..1 (knocks take it down; a wreck, a rebuild or a respray shop put it back) */
+  health?: number;
 }
 
 // ---------------------------------------------------------------- garage

@@ -347,7 +347,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     <div class="wanted" style="display:none"><div class="stars">${'<svg viewBox="0 0 24 24"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z"/></svg>'.repeat(5)}</div>
       <div class="bust"><span class="lbl">Busting</span><div class="bb"><i></i></div></div></div><div class="fps lbl"></div></div>
   <div id="h-busted" class="hud" aria-live="assertive"><b>Busted</b><span class="lbl"></span></div>
-  <div class="hud" id="h-speed"><div><span class="num v">0</span><span class="u">km/h</span></div><div class="f"><span class="fi"></span><b class="fn"></b><span class="fb"></span></div><div class="fk" role="group" aria-label="Vehicle form"></div></div>
+  <div class="hud" id="h-speed"><div><span class="num v">0</span><span class="u">km/h</span></div><div class="f"><span class="fi"></span><b class="fn"></b><span class="fb"></span></div><div class="hp" aria-label="Vehicle health"><i></i></div><div class="fk" role="group" aria-label="Vehicle form"></div></div>
   <div class="hud" id="h-map"><canvas aria-label="Minimap"></canvas></div><div class="hud" id="h-place"></div>
   <div id="h-center" class="hud"><div id="h-toasts" aria-live="polite"></div></div>
   <div id="h-wrong" class="hud"></div>
@@ -549,6 +549,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
 
   function updatePlay(dt: number, p: PlayerState, fps: number) {
     lastP = p;
+    { const hp = Math.round((p.health ?? 1) * 100), el = P('#h-speed .hp') as El & { _h?: number }; if (el._h !== hp) { el._h = hp; const bar = el.firstElementChild as HTMLElement; bar.style.width = hp + '%'; bar.style.background = hp > 60 ? 'var(--done)' : hp > 30 ? '#ffb020' : '#ff4a3a'; el.classList.toggle('low', hp <= 30); } }
     // speed + form
     setText(speedEl, String(speedOf(p.speed))); const u = speedUnit(); if (u !== shownUnit) { shownUnit = u; unitEl.textContent = u; }
     setText(P('#h-speed .fn'), (p.busy ? 'Rebuilding' : FORM_NAMES[p.form] ?? p.form)); const fi = P('#h-speed .fi'); if ((fi as El & { _f?: string })._f !== p.form) { (fi as El & { _f?: string })._f = p.form; fi.innerHTML = svg(p.form); (fi.firstElementChild as SVGElement).style.cssText = 'width:20px;height:20px;vertical-align:-5px'; }

@@ -130,7 +130,7 @@ const shop = { t: 0, said: false };
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
   solids, movers: allMovers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
-  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); witnessCrash(tier); },
+  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); witnessCrash(tier); if (st.playing) { if (tier === 'bump') hurt(4 + 10 * k); else if (tier === 'crash') hurt(8 + 22 * k); } },
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
   respawn(s, nx, nz) {
@@ -171,6 +171,50 @@ function chargeCrash(k: number, tier: Tier) {
   const bill = tier === 'wreck' ? 40 + 110 * crash.sev : 10 + 15 * clamp((k - 0.45) / 0.55, 0, 1);
   const cost = Math.min(profile().cash, Math.round(bill / 5) * 5);
   if (cost > 0) { store.patch({ cash: profile().cash - cost }); ui.charged?.(cost, tier === 'wreck'); }
+}
+// ---------------- damage. Knocks take the vehicle's health down: under 60 % it smokes, under 30 % black smoke, under 12 %
+// it burns, and at nothing it burns four seconds and blows apart (a wreck). Panels come loose as it goes (the merged copy
+// is made again with them askew) and the paint dulls. A wreck's rebuild, or a respray shop, makes it whole again.
+const dmg = { hp: 100, level: 0, burn: 0, wasWrecked: false, moved: new Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>() };
+const LOOSE: Record<'car' | 'bike', RegExp> = { car: /fender|door|hood|tail fascia|rear quarter|intake flap|sill/, bike: /fairing|mirror|tail cowl|belly pan|headlight|rear hugger/ };
+const DIRT = new THREE.Color(0x2c2620);
+function remergeFor(f: Form) { (wholes[f] as unknown as { dispose?(): void }).dispose?.(); rewhole(f); }
+/** n more panels askew on the car and the bike */
+function loosen(n: number) {
+  for (const f of ['car', 'bike'] as const) {
+    const c = fleet.crafts[f], cand = c.pieces.filter(pc => LOOSE[f].test(pc.node.name) && !dmg.moved.has(pc.node));
+    for (let k = 0; k < n && cand.length; k++) {
+      const nd = cand.splice(Math.floor(Math.random() * cand.length), 1)[0].node;
+      dmg.moved.set(nd, { p: nd.position.clone(), q: nd.quaternion.clone() });
+      nd.rotateOnAxis(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(), (0.05 + Math.random() * 0.07) * (f === 'bike' ? 1.4 : 1));
+      nd.position.y -= 0.01 + Math.random() * 0.03; nd.position.x += (Math.random() - 0.5) * 0.04;
+    }
+    remergeFor(f);
+  }
+}
+/** the paint dulled and darkened by wear w (0..1) */
+function paintWear(w: number) {
+  for (const f of ['car', 'bike'] as const) {
+    const m = fleet.crafts[f].mats as unknown as Record<string, THREE.MeshPhysicalMaterial> | undefined; if (!m) continue;
+    for (const mat of [m.paint, m.graphite]) {
+      if (!mat) continue; const ud = mat.userData as { base?: { c: THREE.Color; r: number; cc: number } };
+      if (!ud.base) ud.base = { c: mat.color.clone(), r: mat.roughness, cc: mat.clearcoat };
+      mat.color.copy(ud.base.c).lerp(DIRT, w * 0.7); mat.roughness = Math.min(1, ud.base.r + w * 0.4); mat.clearcoat = Math.max(0.12, ud.base.cc * (1 - w * 0.85));
+    }
+  }
+}
+function hurt(amount: number) {
+  if (dmg.burn > 0 || crash.wrecked || !(sim.form === 'car' || sim.form === 'bike')) return;
+  dmg.hp = Math.max(0, dmg.hp - amount);
+  const lv = dmg.hp < 25 ? 3 : dmg.hp < 50 ? 2 : dmg.hp < 75 ? 1 : 0;
+  if (lv > dmg.level) { loosen(2 * (lv - dmg.level)); dmg.level = lv; }
+  paintWear(1 - dmg.hp / 100);
+  if (dmg.hp <= 0) { dmg.burn = 4; ui.notice?.('bolt', 'Engine fire!', 'Get clear: it is going to blow', 'wnt'); }
+}
+function mend() {
+  dmg.hp = 100; dmg.level = 0; dmg.burn = 0;
+  if (dmg.moved.size) { for (const [nd, o] of dmg.moved) { nd.position.copy(o.p); nd.quaternion.copy(o.q); } dmg.moved.clear(); remergeFor('car'); remergeFor('bike'); }
+  paintWear(0);
 }
 // a spike strip: punctured tyres (until a respray shop, or a rebuild)
 world.police?.on(e => { if (e.type === 'spiked') sim.flat = 1; });
@@ -312,7 +356,7 @@ function tick(dtReal: number) {
     // harder than the vehicle can take wrecks it (src/vehicles/crash.ts)
     nearSolids(); crash.step(dt, px, pz); lap('sim', c0);
   }
-  Object.assign(player, { x: sim.pos.x, y: sim.pos.y, z: sim.pos.z, yaw: sim.yaw, pitch: sim.pitch, roll: sim.roll, speed: sim.speed, form: busy && sim.p > 0.5 ? sim.to : sim.form, busy, alt: sim.pos.y - sim.surfAt(sim.pos.x, sim.pos.z), grounded: sim.grounded, onWater: sim.onWater, onRoad: sim.onRoad, boosting: sim.boost > 0.5 });
+  Object.assign(player, { x: sim.pos.x, y: sim.pos.y, z: sim.pos.z, yaw: sim.yaw, pitch: sim.pitch, roll: sim.roll, speed: sim.speed, form: busy && sim.p > 0.5 ? sim.to : sim.form, busy, alt: sim.pos.y - sim.surfAt(sim.pos.x, sim.pos.z), grounded: sim.grounded, onWater: sim.onWater, onRoad: sim.onRoad, boosting: sim.boost > 0.5, health: dmg.hp / 100 });
   if (live) {
     const c0 = performance.now(); missions.update(dt, player); lap('missions', c0);
     // the missions module keeps the record (distance, top speed, last position) in the save
@@ -322,6 +366,10 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  // the engine fire's countdown: then it blows apart; and once a wreck is rebuilt the vehicle is whole again
+  if (dmg.burn > 0 && live && (dmg.burn -= dtReal) <= 0) { dmg.burn = 0; if (crash.state === 'ok') crash.force(28); }
+  if (dmg.wasWrecked && crash.state === 'ok') mend();
+  dmg.wasWrecked = crash.state !== 'ok';
   if (report.t > 0 && live && (report.t -= dtReal) <= 0) { world.police?.crime(report.x, report.z); ui.notice?.('bolt', 'A witness called the police', 'Someone saw you ram that car', 'wnt'); }
   // a respray shop: onto its forecourt slowly, on wheels. Wanted, and they cannot see you: they lose you, for cash.
   // Punctured tyres are mended either way
@@ -329,14 +377,14 @@ function tick(dtReal: number) {
     shop.t = 0.25;
     const ps = world.police?.state, stars = ps?.stars ?? 0, at = world.shopsNear(sim.pos.x, sim.pos.z, 25).find(s => Math.abs(sim.pos.x - s.x) < 4.2 && Math.abs(sim.pos.z - s.z) < 5.5);
     if (!at) shop.said = false;
-    else if (Math.abs(sim.speed) < 7 && (stars > 0 || sim.flat > 0)) {
+    else if (Math.abs(sim.speed) < 7 && (stars > 0 || sim.flat > 0 || dmg.hp < 100)) {
       if (stars > 0 && ps!.seen) { if (!shop.said) { shop.said = true; ui.notice?.('bolt', 'They can see you', 'Lose the police first, then come back', 'wnt'); } }
       else {
-        const cost = Math.min(profile().cash, stars > 0 ? 100 + 60 * stars : 40);
+        const cost = Math.min(profile().cash, (stars > 0 ? 100 + 60 * stars : 0) + (sim.flat > 0 ? 40 : 0) + Math.round((100 - dmg.hp) * 1.5 / 5) * 5);
         if (cost > 0) store.patch({ cash: profile().cash - cost });
         if (stars > 0) world.police!.lose();
-        sim.flat = 0; shop.t = 5; shop.said = true; audio.ui('buy');
-        ui.notice?.('gear', stars > 0 ? `Resprayed \u2212${'$' + cost}` : `New tyres \u2212${'$' + cost}`, stars > 0 ? 'The police have lost you' : 'Good as new', 'dmg');
+        const fixed = dmg.hp < 100; sim.flat = 0; mend(); shop.t = 5; shop.said = true; audio.ui('buy');
+        ui.notice?.('gear', stars > 0 ? `Resprayed \u2212${'$' + cost}` : fixed ? `Repaired \u2212${'$' + cost}` : `New tyres \u2212${'$' + cost}`, stars > 0 ? 'The police have lost you' : 'Good as new', 'dmg');
       }
     }
   }
@@ -409,6 +457,14 @@ function tick(dtReal: number) {
         T3.set((Math.random() - 0.5) * 7, Math.random() * 4, (Math.random() - 0.5) * 7).addScaledVector(fwd, sim.speed * 0.9);
         sparks.emit(T2, T3, { size: 0.06, grow: -0.05, life: 0.35 + Math.random() * 0.45, alpha: 1, color: [3, 1.1, 0.3], drag: 1.2 });
       }
+    }
+    // damage: smoke from the engine under 60 %, black under 30 %, flames under 12 % (and while it burns)
+    if ((sim.form === 'car' || sim.form === 'bike') && !busy && !crash.wrecked && dmg.hp < 60) {
+      const c = fleet.crafts[sim.form], eng = c.pieces.find(pc => /engine cover|engine block/.test(pc.node.name)) ?? c.pieces[0];
+      T2.copy(eng.cl).applyMatrix4(eng.node.matrixWorld); T2.y += 0.25;
+      const w = (60 - dmg.hp) / 60, black = dmg.hp < 30 ? 1 : 0;
+      if (Math.random() < dt * (6 + 16 * w)) { T3.set((Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.4, (Math.random() - 0.5) * 0.8).addScaledVector(fwd, sim.speed * 0.6); dust.emit(T2, T3, { size: 0.45, grow: 1.4 + w, life: 1.4 + w, alpha: 0.28 + 0.2 * w, color: black ? [0.05, 0.05, 0.055] : [0.42, 0.42, 0.44], drag: 1.1 }); }
+      if ((dmg.hp < 12 || dmg.burn > 0) && Math.random() < dt * (dmg.burn > 0 ? 70 : 35)) { T3.set((Math.random() - 0.5) * 1.2, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 1.2).addScaledVector(fwd, sim.speed * 0.7); sparks.emit(T2, T3, { size: 0.3 + Math.random() * 0.25, grow: -0.25, life: 0.35 + Math.random() * 0.3, alpha: 1, color: [3, 1.15 + Math.random() * 0.4, 0.22], drag: 1.4 }); }
     }
     // punctured tyres: sparks from the rims
     if (sim.flat > 0 && sim.grounded && Math.abs(sim.speed) > 4 && !busy && !crash.wrecked) for (const w of fleet.crafts[sim.form].rear) if (Math.random() < dt * 26) {
@@ -536,7 +592,7 @@ addEventListener('pagehide', () => store.save());
 
 // ---------------- test hooks (scripts/shot.mjs)
 (window as any).__m = {
-  audio, gpu, gpuName, lowQ, sim, fleet, world, missions, bust, store, garage, ui, camera, renderer, scene, frame, st, look, actions, player, crash, solids, get ready() { return gpuReady; },
+  audio, gpu, gpuName, lowQ, sim, fleet, world, missions, bust, store, garage, ui, camera, renderer, scene, frame, st, look, actions, player, crash, solids, damage: { get hp() { return dmg.hp; }, hurt, mend }, get ready() { return gpuReady; },
   set(o: any) {
     if (o.play) actions.play();
     if (o.at) placeAt(o.at[0], o.at[1], o.at[2] ?? 0, o.at[3]);

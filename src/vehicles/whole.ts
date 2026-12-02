@@ -55,6 +55,8 @@ export function makeWhole(root: THREE.Object3D, moving: Set<THREE.Object3D>) {
   return {
     calls: { pieces: originals.length, merged: proxies.length },
     set(v: boolean) { if (v === on) return; on = v; for (const o of originals) o.layers.set(v ? HIDDEN : 0); for (const p of proxies) p.layers.set(v ? 0 : HIDDEN); },
+    /** take the merged copy away: the pieces show again (before merging the vehicle anew) */
+    dispose() { for (const p of proxies) { p.removeFromParent(); p.geometry.dispose(); } for (const o of originals) o.layers.set(0); proxies.length = 0; originals.length = 0; },
   };
 }
 

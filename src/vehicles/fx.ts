@@ -46,7 +46,7 @@ export function makePlume() {
     const c = hot ? mix(vec3(1.0, 0.95, 0.9), vec3(0.45, 0.6, 1.0), t) : mix(vec3(1.0, 0.55, 0.2), vec3(1.0, 0.25, 0.5), t);
     m.colorNode = c.mul(power).mul(hot ? 3.2 : 1.5).mul(n.mul(0.6).add(0.6).add(shock));
     m.opacityNode = float(1).sub(t).pow(hot ? 1.2 : 1.8).mul(power).mul(hot ? 0.9 : 0.55);
-    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.renderOrder = 6; g.add(me); return me;
+    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.renderOrder = 6; me.userData.whole = false; g.add(me); return me;
   };
   const core = layer(0.085, 1.3, true), outer = layer(0.13, 2.6, false);
   return { group: g, set(p: number, boost: number) { power.value = p; core.scale.z = 0.5 + p * (0.7 + boost); outer.scale.z = 0.35 + p * (0.8 + boost * 1.3); g.visible = p > 0.01; } };
@@ -65,7 +65,7 @@ export function makeFlame(scale = 1) {
     const c = hot ? mix(vec3(0.55, 0.72, 1.0), vec3(1.0, 0.86, 0.45), t.mul(1.8).min(1)) : mix(vec3(1.0, 0.6, 0.15), vec3(0.9, 0.16, 0.04), t);
     m.colorNode = c.mul(power).mul(hot ? 3.0 : 1.9).mul(n.mul(0.7).add(0.5));
     m.opacityNode = float(1).sub(t).pow(hot ? 1.4 : 1.6).mul(power).mul(n.mul(0.5).add(0.6)).mul(hot ? 0.95 : 0.75);
-    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.renderOrder = 6; g.add(me); return me;
+    const me = new THREE.Mesh(geo, m); me.frustumCulled = false; me.renderOrder = 6; me.userData.whole = false; g.add(me); return me;
   };
   const core = layer(0.065, 0.75, true), outer = layer(0.125, 1.6, false);
   g.scale.setScalar(scale); g.visible = false;

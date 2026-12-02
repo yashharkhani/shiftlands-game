@@ -159,6 +159,10 @@ export const CSS = `
 #h-speed .u{color:var(--dim);margin-left:8px;font-size:11px}
 #h-speed .f{display:flex;align-items:center;gap:8px;margin:8px 0 12px;color:var(--dim)}
 #h-speed .f b{font-weight:400;color:var(--ink)}
+#h-speed .hp{width:132px;height:5px;margin:0 0 12px;background:rgba(255,246,234,.14);border-radius:3px;overflow:hidden}
+#h-speed .hp i{display:block;height:100%;width:100%;border-radius:3px;transition:width .3s}
+#h-speed .hp.low i{animation:hplow 0.8s infinite alternate}
+@keyframes hplow{to{opacity:.35}}
 .sl .fk{display:flex;gap:7px;pointer-events:auto}
 .sl .fk button{flex-direction:column;gap:2px;padding:7px 0;width:54px;border-radius:8px;background:rgba(22,14,9,.5);font-size:9px}
 .sl .fk button .ic{width:22px;height:22px}
