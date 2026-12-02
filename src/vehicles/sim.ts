@@ -26,6 +26,8 @@ export class Sim {
   steer = 0; wheelSpin = 0; latG = 0; accel = 0; alt = 0; onRoad = true; landed = 0; boost = 0;
   /** punctured tyres (a police spike strip), 0..1: slower, a wobble in the steering; mended at a respray shop or by a rebuild */
   flat = 0; private wob = 0;
+  /** the roads are wet (rain), 0..1: less grip */
+  rainWet = 0;
   susp = [0, 0, 0, 0];
   /** what it is, what it is becoming, how far along; next is a change queued behind the one under way. hold freezes it (stills, tests) */
   form: Form = 'car'; to: Form = 'car'; p = 0; next: Form | null = null; land: 'car' | 'bike' = 'car'; hold = false;
@@ -132,7 +134,7 @@ export class Sim {
     this.steer = damp(this.steer, sa, wet ? 5 : 9, dt);
     let yawRate = 0;
     if (fly < 1) { // car / boat: kinematic bicycle with a lateral-g cap (the boat's is lower: it slides wide)
-      const aLat = (this.grounded ? (wet ? lerp(7, 11.5, b) : this.onRoad ? 15 : 10.5) : 1.5) * this.tn.grip;
+      const aLat = (this.grounded ? (wet ? lerp(7, 11.5, b) : (this.onRoad ? 15 : 10.5) * (1 - 0.22 * this.rainWet * (1 - b))) : 1.5) * this.tn.grip;
       const yr = clamp(this.speed / WB * Math.tan(this.steer), -aLat / Math.max(4, Math.abs(this.speed)), aLat / Math.max(4, Math.abs(this.speed)));
       yawRate += yr * (1 - fly);
     }
@@ -146,7 +148,7 @@ export class Sim {
     this.yaw += yawRate * dt;
     // ---------------- after a knock: a spin turns the vehicle over its own path (the velocity keeps its direction in the
     // world), then the tyres, the hull or the wings pull the sideways part of the velocity back into line with the heading
-    const grip = fly > 0.99 ? 0.9 : !this.grounded ? 0.35 : wet ? lerp(1.4, 1.1, b) : (this.onRoad ? 3.4 : 2.4) * (1 + 0.4 * kb);
+    const grip = fly > 0.99 ? 0.9 : !this.grounded ? 0.35 : wet ? lerp(1.4, 1.1, b) : (this.onRoad ? 3.4 : 2.4) * (1 + 0.4 * kb) * (1 - 0.3 * this.rainWet * (1 - b));
     if (this.spin !== 0) {
       const vx = Math.sin(this.yaw) * this.speed + this.slip.x, vz = Math.cos(this.yaw) * this.speed + this.slip.y;
       this.yaw += this.spin * dt;

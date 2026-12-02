@@ -22,6 +22,7 @@ import { createPolice } from './police';
 import { createTraffic } from './traffic';
 import { createRouter } from './route';
 import { createRivals } from './rivals';
+import { createRain } from './rain';
 
 const BUDGET = { stream: 0.4, backlog: 1.5, catchUp: 2.0 };
 
@@ -135,6 +136,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
   const crowd = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nocrowd') ? undefined : createCrowd(group, L, { low, solid: solidAt });
   const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r), lights: () => mood.cur.lights });
   const router = createRouter(L);
+  const rain = createRain(group, low);
   // eslint-disable-next-line prefer-const
   let traffic: ReturnType<typeof createTraffic> | undefined;
   const rivals = createRivals(group, { route: router.route, height: L.height, traffic: () => traffic?.movers ?? [] });
@@ -157,6 +159,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
       time += dt;
       ground.update(focus, dt);
       glows.strength.value = 0.15 + 0.85 * mood.cur.lights;
+      rain.set(mood.weather.rain);
       if (stats.skip) return;
       const t0 = performance.now();
       // more time while the near ring waits, or after a long jump (fast travel) has queued a lot
@@ -169,6 +172,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
     crowd, police, traffic, rivals, route: router.route,
+    get weather() { return mood.weather; },
     jumpsNear(x: number, z: number, r: number) {
       const out: Array<{ x: number; z: number; dx: number; dz: number; id: string }> = [];
       for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) {

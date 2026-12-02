@@ -186,12 +186,14 @@ export function createCityGround(group: THREE.Group, scene: THREE.Scene, L: City
     const runGlow = onRun.mul(0.02);
     // the ground's bump: asphalt grain on roads, slab texture on pavements, fading out with distance
     GN = bump(transformNormalToView(nrm), mix(mix(lum(sG).mul(greenBlock), lum(sPv), walk), asphaltH, road), float(0.05).mul(float(1).sub(smoothstep(float(30), float(120), dist))));
-    mat.colorNode = (select as any)(dbg.equal(1), vec3(roadX, roadZ, walk), select(dbg.equal(2), vec3(ex, ez, open.div(2)), select(dbg.equal(3), vec3(fract(AX.d.div(10)), fract(AZ.d.div(10)), air.div(2)), select(dbg.equal(4), nrm.mul(0.5).add(0.5), select(dbg.equal(5), vec3(D, I, vI.y), col)))));
+    mat.colorNode = (select as any)(dbg.equal(1), vec3(roadX, roadZ, walk), select(dbg.equal(2), vec3(ex, ez, open.div(2)), select(dbg.equal(3), vec3(fract(AX.d.div(10)), fract(AZ.d.div(10)), air.div(2)), select(dbg.equal(4), nrm.mul(0.5).add(0.5), select(dbg.equal(5), vec3(D, I, vI.y), col.mul(float(1).sub(MD.U.wet.mul(mix(float(0.18), float(0.3), road)))).mul(float(1).sub(smoothstep(float(0.56), float(0.66), tM.g.mul(0.6).add(tD.r.mul(0.4))).mul(road).mul(MD.U.wet).mul(0.25))))))));
     // the light of lamps falls on the surface: tint the ground colour by it and add a little of its own (the road reads lit)
     const windows = vec3(1.0, 0.62, 0.32).mul(D.mul(0.16).add(0.02)).mul(tD.r.mul(0.8).add(0.6)).mul(carpet).mul(float(1).sub(road)).mul(float(1).sub(walk)).mul(MD.U.lights);
     mat.emissiveNode = lampC.mul(lampLight.mul(col.mul(3.2).add(0.035))).add(runGlow).add(windows);
     // asphalt a little glossy (it catches the sky and the lamps); paint and pavements matt
-    mat.roughnessNode = mix(mix(float(0.92), float(0.78), walk), mix(float(0.5), float(0.62), patchA), road).add(white.mul(0.2)).mul(mix(float(0.4), float(1), wet));
+    // rain: the asphalt darker and glossy, puddles in its hollows nearly mirrors; pavements darker, a little glossy
+    const rw = MD.U.wet, puddle = smoothstep(float(0.56), float(0.66), tM.g.mul(0.6).add(tD.r.mul(0.4))).mul(road).mul(rw);
+    mat.roughnessNode = mix(mix(mix(float(0.92), float(0.78), walk), mix(float(0.5), float(0.62), patchA), road).add(white.mul(0.2)).mul(mix(float(0.4), float(1), wet)), mix(float(0.42), float(0.2), road), rw.mul(0.85)).mul(float(1).sub(puddle.mul(0.85)));
     void cos; void floor; void min; void dot;
   }
   mat.normalNode = GN;

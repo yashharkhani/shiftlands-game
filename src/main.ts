@@ -150,6 +150,7 @@ const tokenMesh = (() => {
   const m = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshStandardMaterial({ color: 0xffc23a, emissive: 0xff9a10, emissiveIntensity: 2.2, metalness: 0.6, roughness: 0.3 }), 64);
   m.count = 0; m.frustumCulled = false; m.name = 'tokens'; scene.add(m); return m;
 })();
+let rainSaid = false;
 /** the respray shop the vehicle is on: when it was last looked for, and whether its notice has been given */
 const shop = { t: 0, said: false };
 const crash = new Crash(sim, fleet, {
@@ -393,6 +394,9 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  // the weather: wet roads grip less; a word when the rain comes
+  { const wx = world.weather; sim.rainWet = wx ? wx.wet : 0;
+    if (wx && live) { if (wx.rain > 0.5 && !rainSaid) { rainSaid = true; ui.notice?.('map', 'Rain', 'Wet roads: they grip less', ''); } else if (wx.rain < 0.1) rainSaid = false; } }
   if (world.rivals?.state.on && !missions.active) world.rivals.stop();
   world.rivals?.update(live ? dt : 0, player);
   // ---- stunt jumps: off a ramp's lip fast and along it starts one (slow motion while it flies); on landing, how far.
@@ -534,6 +538,11 @@ function tick(dtReal: number) {
       const w = (60 - dmg.hp) / 60, black = dmg.hp < 30 ? 1 : 0;
       if (Math.random() < dt * (6 + 16 * w)) { T3.set((Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.4, (Math.random() - 0.5) * 0.8).addScaledVector(fwd, sim.speed * 0.6); dust.emit(T2, T3, { size: 0.45, grow: 1.4 + w, life: 1.4 + w, alpha: 0.28 + 0.2 * w, color: black ? [0.05, 0.05, 0.055] : [0.42, 0.42, 0.44], drag: 1.1 }); }
       if ((dmg.hp < 12 || dmg.burn > 0) && Math.random() < dt * (dmg.burn > 0 ? 70 : 35)) { T3.set((Math.random() - 0.5) * 1.2, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 1.2).addScaledVector(fwd, sim.speed * 0.7); sparks.emit(T2, T3, { size: 0.3 + Math.random() * 0.25, grow: -0.25, life: 0.35 + Math.random() * 0.3, alpha: 1, color: [3, 1.15 + Math.random() * 0.4, 0.22], drag: 1.4 }); }
+    }
+    // wet roads: spray off the wheels
+    if (sim.rainWet > 0.3 && sim.grounded && !sim.onWater && Math.abs(sim.speed) > 8 && !busy && !crash.wrecked && (sim.form === 'car' || sim.form === 'bike')) for (const w of fleet.crafts[sim.form].rear) if (Math.random() < dt * 30 * sim.rainWet) {
+      w.getWorldPosition(T2); T2.y -= 0.2; T3.copy(fwd).multiplyScalar(sim.speed * 0.35); T3.x += (Math.random() - 0.5) * 2.5; T3.y = 0.8 + Math.random() * 1.6; T3.z += (Math.random() - 0.5) * 2.5;
+      spray.emit(T2, T3, { size: 0.35, grow: 1.6, life: 0.6 + Math.random() * 0.4, alpha: 0.22, color: [0.75, 0.78, 0.82], drag: 2.2, g: 3 });
     }
     // punctured tyres: sparks from the rims
     if (sim.flat > 0 && sim.grounded && Math.abs(sim.speed) > 4 && !busy && !crash.wrecked) for (const w of fleet.crafts[sim.form].rear) if (Math.random() < dt * 26) {

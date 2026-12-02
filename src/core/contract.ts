@@ -73,6 +73,8 @@ export interface World extends Terrain {
   traffic?: Traffic;
   /** (city) rival cars in a race */
   rivals?: Rivals;
+  /** (city) the weather: how hard it rains now, and how wet the ground is (0..1) */
+  readonly weather?: { rain: number; wet: number };
   /** (city) the stunt jumps within r of a point: each ramp's lip, which way it launches, and its cell (an id) */
   jumpsNear?(x: number, z: number, r: number): Array<{ x: number; z: number; dx: number; dz: number; id: string }>;
   /** (city) the tokens to collect within r of a point, and their cells (ids) */

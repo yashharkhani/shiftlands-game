@@ -678,6 +678,13 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   out to pass, a little faster when well behind the player and slower when well ahead. They can be knocked about. The
   mission panel shows the player's place; first over the line pays half the reward again. Tested: in 15 s the rivals
   were 30 to 170 m along a 922 m course; taking the gates first, 1st place and the bonus ($110 + $55).
+- **Stage 8, weather** (`city/mood.ts`, `city/rain.ts`, `city/ground.ts`): the weather goes round on its own clock
+  (dry about six minutes, the cloud thickens, rain for three or so, it clears; the roads dry over two minutes). Rain
+  greys the sky, dims the sun, thickens the haze and brings the lamps on early; streaks fall round the camera (worked
+  out on the GPU: 3600, 1600 on the light setting); the asphalt goes dark and glossy with puddles nearly mirrors;
+  wheels throw spray; the car and the bike grip about a quarter less. A notice says so when it starts. `?weather=rain`
+  or `clear` pins it (the crash suite pins clear). Frame time: under a millisecond (34 and 38 fps clear, 35 and 38
+  rain, in turn).
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
