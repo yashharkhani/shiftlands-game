@@ -19,6 +19,7 @@ import { createGlowLayer } from '../world/light-glow';
 import { createMood } from './mood';
 import { createCrowd } from './crowd';
 import { createPolice } from './police';
+import { createTraffic } from './traffic';
 
 const BUDGET = { stream: 0.4, backlog: 1.5, catchUp: 2.0 };
 
@@ -131,6 +132,9 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
   // (?nocrowd: without people, to measure what they cost)
   const crowd = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nocrowd') ? undefined : createCrowd(group, L, { low, solid: solidAt });
   const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r) });
+  // (?notraffic: without the cars on the streets, to measure what they cost)
+  const traffic = typeof location !== 'undefined' && new URLSearchParams(location.search).has('notraffic') ? undefined
+    : createTraffic(group, L, { low, police, lights: () => mood.cur.lights, people: crowd ? () => (crowd as unknown as { people: never[] }).people : undefined });
 
   let time = 0, warmed = false;
   const stats = { skip: 0, frames: 0, props: 0, places: 0, sites: 0, all: 0, maxProps: 0, maxPlaces: 0, maxSites: 0 };
@@ -158,7 +162,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     },
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
-    crowd, police,
+    crowd, police, traffic,
   };
   void time;
   Object.defineProperty(world, 'stats', { value: stats, enumerable: false });

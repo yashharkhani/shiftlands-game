@@ -123,9 +123,11 @@ function nearSolids() {
 }
 /** no solid within `r` of a point (where to put a rebuilt boat) */
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
+// what the vehicle can knock about: the patrol cars and the traffic (stable arrays: their `on` says who is out)
+const allMovers = [...(world.police?.movers ?? []), ...(world.traffic?.movers ?? [])];
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
-  solids, movers: world.police?.movers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
+  solids, movers: allMovers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
   onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); },
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
@@ -305,6 +307,7 @@ function tick(dtReal: number) {
   world.crowd?.update(st.paused || ui.screen === 'map' || ui.screen === 'garage' || ui.screen === 'journal' ? 0 : live ? dt : dtReal, player, camera);
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
+  world.traffic?.update(live ? dt : 0, player, { camera });
   if (bust.t > 0 && live && (bust.t -= dtReal) <= 0) { world.police?.clear(); const h = world.nearestRoad(sim.pos.x, sim.pos.z); placeAt(h.x, h.z, h.yaw, sim.land); }
 
   fleet.place(sim.pos, sim.pitch, sim.yaw, sim.roll); fleet.animate({ sim, t: frame.time, throttle: inp.throttle }); fleet.show(sim.form, sim.to, sim.p);
@@ -425,7 +428,7 @@ function tick(dtReal: number) {
  *  line to the vehicle passes over that car's roof. Smoothed: up quickly, down slowly. */
 const BOOM = [0.4, 0.6, 0.8, 1], ROOF_TOP = 2.05;
 function carLift(dt: number) {
-  const mv = world.police?.movers; let want = 0;
+  const mv = allMovers; let want = 0;
   if (mv && st.camMode !== 'hood' && crash.state === 'ok') {
     const px = sim.pos.x, pz = sim.pos.z, eye = 0.95, hNow = camera.position.y - sim.pos.y;
     for (const m of mv) {
@@ -457,7 +460,7 @@ boot(0.75, 'Compiling the world');
 renderer.setAnimationLoop(now => {
   const dt = clamp((now - frame.last) / 1000, 0, 0.05); frame.last = now; engine.update();
   let c2 = performance.now(); if (dt > 0 && !frame.hold) tick(dt); c2 = lap('tick', c2); // hold (tests): only scripted steps move the game
-  world.police?.warm(warm > 1);
+  world.police?.warm(warm > 1); world.traffic?.warm(warm > 1);
   if (warm > 0) { warm--; for (const c of Object.values(fleet.crafts)) { c.root.visible = true; fleet.group.add(c.root); }
     // the mission beacons, rings, gates and buoys: draw each once now, so the first offer does not compile a pipeline mid-drive
     for (const o of missions.group.children as THREE.InstancedMesh[]) { if (warm > 0 && o.isInstancedMesh && o.count === 0) { o.count = 1; o.visible = true; o.userData.warm = 1; } else if (warm === 0 && o.userData.warm) { o.count = 0; o.visible = false; delete o.userData.warm; } }

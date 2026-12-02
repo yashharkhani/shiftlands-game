@@ -616,6 +616,24 @@ grey), and the plan photo's white roof bleeding down the side windows.
   other work during the measurement, so the last commit and this one were measured in turn, twice each: 24 and 24 fps
   against 23 and 23 in the town street (the same within the noise; 46 before on a quiet machine).
 
+## Round 17: open-world features, one stage at a time (2026-12-02)
+Each stage is tested in the game, pushed, and checked on the live site before the next.
+- **Stage 1, traffic** (`city/traffic.ts`): 70 cars (36 on the light setting) drive the streets within 300 m of the
+  vehicle, built from the parked cars' bodies (the detailed one within 70 m). Each keeps to a lane on the right (one
+  each way on streets, two on avenues and highways), goes straight on or turns at junctions, keeps its distance from
+  what is ahead (cars, patrol cars, the player, someone in the road), pulls over for a patrol car in a chase, and
+  passes something stopped in its lane for no reason of the road's (the player, a knocked car): it waits a moment,
+  swings out at a crawl until it has room, goes by, and pulls back in. The player can knock them about (movers). At
+  dusk headlights and tail lights come on; brake lights show by day too.
+  - **Signals**: where two big roads cross, the signal poles now run a cycle (layout.ts `SIG`: 12.5 s green and 2.5 s
+    amber each way, offset per junction). The poles' shader and the traffic read the same clock, so cars stop at the
+    red you see; people wait at the kerb for the red before crossing there (otherwise a stream of people kept the cars
+    waiting at busy downtown crossings for ever).
+  - Measured: over 70 s of play 70 cars, none overlapping, none off the road, none waiting longer than a red (the
+    longest 6 to 17 s), about 37 km/h on average; a car held up behind the parked player passes it without touching.
+    `?notraffic` turns them off (the crash suite uses it: they are random). Frame time: 1 to 3 ms more on the light
+    setting (24 and 25 fps without, 22 and 24 with, measured in turn).
+
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
   and highways cross streets at junctions underneath it. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round

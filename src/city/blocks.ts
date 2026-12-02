@@ -4,7 +4,7 @@
 // Everything is a list of instances for the shared pools (stream.ts) plus colliders (boxes and circles).
 // Items come in three levels: 1 far (big and tall things, seen to the fog), 2 mid (every building), 3 near (plant, signs,
 // furniture, cars, lamp light).
-import { G, HW, SW, LAMP_SP, RAMP, Cell, Zone, RUN_HW, RUN_HL, WATER, newAxis, type City, type Roads } from './layout';
+import { G, HW, SW, LAMP_SP, RAMP, Cell, Zone, RUN_HW, RUN_HL, WATER, newAxis, sigOff, type City, type Roads } from './layout';
 import { pcg, u24 } from '../world/terrain';
 import { CAR_TYPES } from './car-shapes';
 
@@ -437,8 +437,8 @@ export function makeBlocks(L: City, opts: BlockOpts) {
       const a = end === t0 ? t0 + HW[c0] + 1 : t1 - HW[c1] - 1;
       const [px, pz] = at(hw + 1, a), y = L.height(px, pz); if (y < WATER + 0.5) continue;
       box(3, px, y, pz, 0.26, 6, 0.26, K.POLE, 0x2a2c30);
-      box(3, px, y + 4.2, pz, 0.55, 1.5, 0.55, K.TRAFFIC, 0, (end === t0) === ns ? 1 : 0);
-      glow(px, y + 4.9, pz, 1.1, (end === t0) === ns ? 0x40ff70 : 0xff3020, 1.4, 380);
+      // (it shows the junction's cycle to the traffic on this road: facade.ts reads which road and the offset from `lit`)
+      box(3, px, y + 4.2, pz, 0.55, 1.5, 0.55, K.TRAFFIC, 0, 10 + (ns ? 1 : 0) + 0.98 * sigOff(ns ? line : end, ns ? end : line));
       solidCircle(px, pz, 0.25, y + 6);
     }
   }

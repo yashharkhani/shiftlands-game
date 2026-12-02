@@ -9,9 +9,9 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, float, vec3 as vec3_, vec4, sin, cos, abs, max, min, mix, smoothstep, step, fract, floor, round, select, clamp, dot, length, normalize, fwidth,
-  attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, uniformArray, cameraPosition, positionWorld, texture, vec2, dFdx, dFdy,
-} from 'three/tsl';
+  attribute, positionGeometry, normalGeometry, varyingProperty, transformNormalToView, uniformArray, cameraPosition, positionWorld, texture, vec2, dFdx, dFdy, time } from 'three/tsl';
 import { K } from './blocks';
+import { SIG } from './layout';
 import { cityTextures, bump, lum } from './surface';
 const vec3: any = vec3_;
 
@@ -220,7 +220,15 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
   // traffic lights: three lamps stacked on each face, the top red or the bottom green lit
   const tl = select(side, box1(fract(v.div(sy).mul(3)), float(0.28), float(0.02)).mul(box1(fu, float(0.3), float(0.02))), float(0));
   const tlRow = floor(v.div(sy).mul(3));
-  const tlC = select(lit.greaterThan(0.5), select(tlRow.lessThan(0.5), vec3(0.1, 2.6, 0.6), vec3(0.02, 0.05, 0.03)), select(tlRow.greaterThan(1.5), vec3(3, 0.15, 0.08), vec3(0.06, 0.02, 0.02)));
+  // (lit >= 10: the junction's cycle, layout.ts SIG: which road the pole faces, and the junction's offset)
+  const sNs = lit.greaterThan(10.995), sOff = lit.sub(10).sub(select(sNs, float(1), float(0))).div(0.98);
+  const sCy = fract(time.div(SIG.T).add(sOff)).mul(SIG.T);
+  const stNs = select(sCy.lessThan(SIG.G), float(0), select(sCy.lessThan(SIG.G + SIG.A), float(1), float(2)));
+  const stEw = select(sCy.lessThan(SIG.G + SIG.A), float(2), select(sCy.lessThan(2 * SIG.G + SIG.A), float(0), float(1)));
+  const sSt = select(sNs, stNs, stEw), lampOn = abs(sSt.sub(select(tlRow.lessThan(0.5), float(0), select(tlRow.lessThan(1.5), float(1), float(2))))).lessThan(0.5);
+  const lampC = select(tlRow.lessThan(0.5), vec3(0.1, 2.6, 0.6), select(tlRow.lessThan(1.5), vec3(2.8, 1.3, 0.08), vec3(3, 0.15, 0.08)));
+  const cycC = select(lampOn, lampC, lampC.mul(0.025));
+  const tlC = select(lit.greaterThan(9.5), cycC, select(lit.greaterThan(0.5), select(tlRow.lessThan(0.5), vec3(0.1, 2.6, 0.6), vec3(0.02, 0.05, 0.03)), select(tlRow.greaterThan(1.5), vec3(3, 0.15, 0.08), vec3(0.06, 0.02, 0.02))));
   em = select(is(K.TRAFFIC), tlC.mul(tl), em);
   // stadium: a lit band under the rim
   em = select(is(K.STADIUM), vec3(1.4, 1.3, 1.1).mul(smoothstep(float(0.82), float(0.9), v.div(sy))).mul(select(side, float(1), float(0))), em);

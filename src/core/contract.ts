@@ -69,6 +69,8 @@ export interface World extends Terrain {
   crowd?: Crowd;
   /** (city) the police: wanted stars, the chase, busted */
   police?: Police;
+  /** (city) the cars driving the streets */
+  traffic?: Traffic;
 }
 /** something that moves and can be knocked (a patrol car): a capsule (half width hx, half length hz) on the ground with
  *  its own velocity and mass (t). The same shape as the crash module's Mover. */
@@ -95,6 +97,19 @@ export interface Police {
   /** draw one of each unit out of sight, so the pipelines are built behind the loading screen */
   warm(on: boolean): void;
   on(cb: (e: PoliceEvent) => void): () => void;
+}
+/** the cars driving the streets round the player */
+export interface Traffic {
+  /** the cars, for the crash module (always the same array; `on` says which are out) */
+  readonly movers: Mover[];
+  /** how many are out now */
+  readonly count: number;
+  /** call once a frame (dt 0 while paused) */
+  update(dt: number, p: PlayerState, o: { camera: THREE.Camera }): void;
+  /** take them all away (they come back round the player) */
+  clear(): void;
+  /** draw one out of sight, so the pipelines are built behind the loading screen */
+  warm(on: boolean): void;
 }
 /** what happened to someone on foot */
 export type CrowdEvent = { type: 'hit'; /** who (see hail) */ id: number; x: number; z: number; /** m/s */ speed: number; form: Form };

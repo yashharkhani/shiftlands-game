@@ -26,6 +26,17 @@ export const LAMP_SP = 32;
  *  the deck: on the + side going +, on the - side going -. It climbs over CLIMB metres and runs level with the deck for
  *  FLAT more, open to it; across, it lies from IN to OUT metres from the line. */
 export const RAMP = { GAP: 3, CLIMB: 170, FLAT: 32, IN: 10.6, OUT: 14.4 } as const;
+/** The signals where two big roads (avenues, highways) cross: one cycle of T seconds, offset per junction: green along
+ *  the N-S road for G seconds, amber for A, then green along the E-W road, amber. The poles (facade.ts) and the traffic
+ *  (traffic.ts) read the same clock (TSL's time), so a car stops at the red a player sees. */
+export const SIG = { T: 30, G: 12.5, A: 2.5 } as const;
+/** a junction's place in the cycle, 0..1 (from its centre) */
+export const sigOff = (jx: number, jz: number) => { const s = Math.sin(jx * 0.01234 + jz * 0.03711) * 43758.5453; return s - Math.floor(s); };
+/** the signal for traffic on a N-S road (`ns`) or an E-W one at a junction with this offset, at time t: 0 green, 1 amber, 2 red */
+export function sigState(ns: boolean, off: number, t: number) {
+  let c = (t / SIG.T + off) % 1; if (c < 0) c += 1; c *= SIG.T;
+  return ns ? (c < SIG.G ? 0 : c < SIG.G + SIG.A ? 1 : 2) : (c < SIG.G + SIG.A ? 2 : c < 2 * SIG.G + SIG.A ? 0 : 1);
+}
 /** runway: half width of the paving, half length */
 export const RUN_HW = 22, RUN_HL = 470;
 /** C above this is dry land at the street ends */

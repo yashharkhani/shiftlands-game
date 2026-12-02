@@ -4,7 +4,8 @@
 // state for at most a couple of hundred people; the GPU gets each one's place and joint angles every frame (crowd-geo.ts).
 // Nothing is stored about anybody who has been left behind: people are made fresh wherever the player goes.
 import * as THREE from 'three/webgpu';
-import { G, HW, SW, WATER, Cell, newAxis, type City, type Roads } from './layout';
+import { time } from 'three/tsl';
+import { G, HW, SW, WATER, Cell, newAxis, sigOff, sigState, type City, type Roads } from './layout';
 import { personGeometry, personMaterial, personBuffer, PF, FLAG, TOPS, BOTTOMS, SKIN, HAIR, SHOE, LOOKS } from './crowd-geo';
 import type { PlayerState, Form, Crowd, CrowdEvent } from '../core/contract';
 
@@ -33,12 +34,15 @@ interface Person {
   hs: number; build: number; top: number; bot: number; pk: number; flags: number;
   /** a taxi fare: 1 waiting at the kerb (waving), 2 walking to the vehicle (tx, tz) */
   fare: number;
+  /** about to cross where there are signals: waiting at the kerb until the cars on the road it crosses (along z: hns)
+   *  have the red, at the junction (hjx, hjz) */
+  hold: number; hns: boolean; hjx: number; hjz: number;
 }
 const blank = (): Person => ({
   on: false, st: St.WALK, t: 0, ns: true, line: 0, side: 1, dir: 1, cls: 0, lane: 1.6, jl: 0, jc: 0, cross: 0, x: 0, z: 0, tx: 0, tz: 0, speed: 0, walk: 1.3,
   ox: 0, oz: 0, dvx: 0, dvz: 0, dodge: 0, yaw: 0, ph: 0, gait: 1, fall: 0, phone: false, alert: true,
   px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, pitch: 0, pv: 0, roll: 0, rv: 0, hitV: 0, lieP: 0, sprawl: [0, 0, 0, 0, 0, 0, 0, 0],
-  hs: 1, build: 0, top: 0, bot: 0, pk: 0, flags: 0, fare: 0,
+  hs: 1, build: 0, top: 0, bot: 0, pk: 0, flags: 0, fare: 0, hold: 0, hns: true, hjx: 0, hjz: 0,
 });
 
 export interface CrowdOpts { low: boolean; /** is there something solid at this point below this height */ solid(x: number, z: number, y: number): boolean }
@@ -97,8 +101,10 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
       p.ns = ns; p.line = zl; p.cls = cc; p.side = side; p.dir = dir; toCorner(p);
     } else if ((r -= wC) < 0) { // straight over the road ahead, on its zebra crossing
       p.cross = 1; aim(p, zl + p.dir * (HW[cc] + p.lane));
+      if (!fleeing && cm > 0 && cc > 0) { p.hold = 1; p.hns = !p.ns; p.hjx = p.ns ? p.line : zl; p.hjz = p.ns ? zl : p.line; } // signals: wait for the red
     } else if ((r -= wM) < 0) { // over this road, then decide again on the far corner
       p.cross = 2; aim(p, along(p), -p.side);
+      if (!fleeing && cm > 0 && cc > 0) { p.hold = 1; p.hns = p.ns; p.hjx = p.ns ? p.line : zl; p.hjz = p.ns ? zl : p.line; }
     } else { p.dir = -p.dir; toCorner(p); }
   }
   function arrive(p: Person) {
@@ -200,11 +206,14 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
   }
 
   let fresh = 2, lastX = 1e9, lastZ = 1e9, want = 0, wantT = 0, ax = 0, az = 0, hidden = false;
+  let sigT = 0; // the signals' clock (TSL time, as the poles and the traffic read it)
   const cam = new THREE.Vector3(), look = new THREE.Vector3();
   function step(p: Person, dt: number, pl: PlayerState, hl: number, hw: number, ground: boolean, moved: number) {
     // ---- on foot
     if (p.st === St.WALK || p.st === St.IDLE || p.st === St.FLEE) {
       let mx = 0, mz = 0;
+      // at a signalled crossing: stand at the kerb until the cars on that road have the red (running away: just go)
+      if (p.hold) { if (p.cross === 0 || p.st === St.FLEE || sigState(p.hns, sigOff(p.hjx, p.hjz), sigT) === 2) p.hold = 0; else { p.st = St.IDLE; p.t = 0.6; } }
       if (p.fare === 2) { // a fare walking to the vehicle (stops beside it)
         const ex = p.tx - (p.x + p.ox), ez = p.tz - (p.z + p.oz), e = Math.hypot(ex, ez), d = Math.min(Math.max(0, e - 1.7), p.walk * 1.15 * dt);
         if (e > 1e-3) { p.ox += ex / e * d; p.oz += ez / e * d; if (d > 0) { mx = ex; mz = ez; } }
@@ -362,7 +371,7 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
     },
     on(cb: (e: CrowdEvent) => void) { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
     update(dt: number, pl: PlayerState, camera: THREE.Camera) {
-      camera.getWorldPosition(cam);
+      camera.getWorldPosition(cam); sigT = (time as unknown as { value: number }).value;
       const high = cam.y - L.height(cam.x, cam.z) > 130;
       const jump = Math.hypot(pl.x - lastX, pl.z - lastZ) > 150; lastX = pl.x; lastZ = pl.z;
       if (high || jump) { for (const p of people) if (!p.fare) p.on = false; fresh = 2; }
