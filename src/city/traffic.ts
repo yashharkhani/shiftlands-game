@@ -41,8 +41,12 @@ interface Car {
   /** its place in the pool; the car that stopped it last (-1: none, or not a car of the pool); a car it ignores for a
    *  moment to get out of a stand-off (two cars each waiting for the other) */
   id: number; blocker: number; ignore: number; ignoreT: number;
+  /** stopped for a reason of the road's: at a red, giving way, or queueing behind a car that is (a jam is not). `ld`: how
+   *  many cars back from the one at the red (in a ring of cars stopping each other it climbs every frame, so a jam is
+   *  never taken for a queue) */
+  legit: boolean; ld: number;
 }
-const blank = (): Car => ({ on: false, x: 0, y: 0, z: 0, yaw: 0, speed: 0, ns: true, line: 0, dir: 1, cls: 0, ln: 0, jl: 0, jc: 0, decided: false, turn: null, k: 0, tint: 0, hx: 1, hz: 2.3, kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 1, blockT: 0, pass: 0, id: 0, blocker: -1, ignore: -1, ignoreT: 0 });
+const blank = (): Car => ({ on: false, x: 0, y: 0, z: 0, yaw: 0, speed: 0, ns: true, line: 0, dir: 1, cls: 0, ln: 0, jl: 0, jc: 0, decided: false, turn: null, k: 0, tint: 0, hx: 1, hz: 2.3, kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 1, blockT: 0, pass: 0, id: 0, blocker: -1, ignore: -1, ignoreT: 0, legit: false, ld: 99 });
 
 /** someone on foot, as the crowd keeps them (only what the traffic reads) */
 interface Walker { on: boolean; st: number; x: number; z: number; px: number; pz: number }
@@ -166,7 +170,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
     }
     // ---- the junction ahead: a red (or an amber it can stop for) at the big ones; give way at the small ones
     const stopAt = toJ - (HW[c.jc] + 4.5);
-    let stopAtFree = true; // (not waiting at a light or giving way: whatever is ahead is not queueing for the junction)
+    let stopAtFree = true, sigStop = false; // (not waiting at a light or giving way: whatever is ahead is not queueing for the junction)
     if (stopAt > -1.5 && toJ < 70) {
       let stop = false;
       if (c.cls > 0 && c.jc > 0) {
@@ -178,7 +182,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
         stop = cars.some(q => q.on && q !== c && q.ns !== c.ns && Math.abs(q.x - jx) < hxJ + 4 && Math.abs(q.z - jz) < hzJ + 4 && q.speed > 0.5);
         if (stop) { c.wait += dt; if (c.wait > 4) stop = false; } else c.wait = 0;
       }
-      if (stop) { want = Math.min(want, Math.sqrt(2 * 4 * Math.max(0, stopAt - 0.5))); stopAtFree = false; }
+      if (stop) { want = Math.min(want, Math.sqrt(2 * 4 * Math.max(0, stopAt - 0.5))); stopAtFree = false; sigStop = true; }
       if (stopAt < 30) stopAtFree = false;
     }
     // ---- what is ahead in its path: other cars, the police, the player, people in the road
@@ -204,12 +208,10 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
     };
     for (const q of cars) if (q.on && q !== c && !(q.id === c.ignore && c.ignoreT > 0) && Math.abs(q.x - c.x) < 44 && Math.abs(q.z - c.z) < 44) ahead(q.x, q.z, Math.sin(q.yaw) * q.speed, Math.cos(q.yaw) * q.speed, q.hz, q.stun > 0 || q.blockT > 2, q.id);
     c.blocker = stopBy; c.ignoreT = Math.max(0, c.ignoreT - dt);
-    // a stand-off (each stopped by the other for a while): the one more out of line with its lane goes, ignoring the other
-    // for a moment, and straightens up; then the other has its way
-    if (c.still > 4 && c.blocker >= 0 && cars[c.blocker].blocker === c.id && cars[c.blocker].ignoreT <= 0) {
-      const mis = (q: Car) => Math.abs(wrap(q.yaw - (q.ns ? (q.dir > 0 ? 0 : Math.PI) : (q.dir > 0 ? Math.PI / 2 : -Math.PI / 2))));
-      if (mis(c) >= mis(cars[c.blocker])) { c.ignore = c.blocker; c.ignoreT = 3; want = Math.max(want, 2); }
-    }
+    c.ld = sigStop ? 0 : stopBy >= 0 ? Math.min(99, cars[stopBy].ld + 1) : 99; c.legit = c.ld < 16;
+    // a jam (stopped a while, and not at a red or queueing for one: a stand-off, a knot at a junction): it goes, ignoring
+    // what stopped it for a moment, and straightens up; the knot comes undone. A queue at a red is left to wait
+    if (c.still > 8 && !c.legit && c.blocker >= 0 && c.ignoreT <= 0) { c.ignore = c.blocker; c.ignoreT = 3; want = Math.max(want, 2); }
     if (o.police) for (const m of o.police.movers) if (m.on && Math.abs(m.x - c.x) < 44 && Math.abs(m.z - c.z) < 44) {
       ahead(m.x, m.z, m.vx, m.vz, m.hz, true);
       // a patrol car in a chase coming up behind: pull over to the kerb and let it by
