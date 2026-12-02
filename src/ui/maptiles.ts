@@ -130,6 +130,8 @@ export function drawMarker(ctx: CanvasRenderingContext2D, mm: MapMarker, x: numb
     glyph('race', s, DONE, '#10261e');
   } else if (m.kind === 'shop') {
     glyph('gear', s * 0.85, '#ff3a8a', '#1a0c04');
+  } else if (m.kind === 'jump') {
+    glyph('stunt', s * 0.85, '#ffc21a', '#1a0c04');
   } else if (found) {
     glyph(String(m.icon ?? 'landmark'), s * 0.82, 'rgba(26,18,12,.85)', INK);
   } else {

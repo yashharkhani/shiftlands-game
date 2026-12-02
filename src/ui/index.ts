@@ -533,6 +533,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   function refreshMarkers() {
     const d = discovered(); mk = missions.markers().map(m => ({ m, found: isFound(m, d) || (m.kind === 'place' && d.has(m.id.slice(6))) }));
     // the respray shops round the player
+    for (const j of world.jumpsNear?.(lastP.x, lastP.z, 3200) ?? []) mk.push({ m: { id: `jump:${j.id}`, kind: 'jump', x: j.x, z: j.z, r: 5, color: 0xffc21a, label: 'Stunt jump' }, found: true });
     for (const s of world.shopsNear?.(lastP.x, lastP.z, 3200) ?? []) mk.push({ m: { id: `shop:${Math.round(s.x)},${Math.round(s.z)}`, kind: 'shop', x: s.x, z: s.z, r: 5, color: 0xff3a8a, label: 'Respray' }, found: true });
   }
   const hinted = new Set<string>();
@@ -697,6 +698,10 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
         if (m.found && (kind === 'town' || kind === 'dock' || kind === 'airstrip')) {
           const b = h('button', 'hot') as HTMLButtonElement; b.innerHTML = svg('locate') + 'Travel here'; b.onclick = () => { const wanted = !!world.police?.state.stars; if (!wanted) actions.travel(m.m.x, m.m.z); actions.pause(false); ui.show('play'); if (wanted) toast('bolt', 'Not while wanted', 'Lose the police first', 'wnt', 3200); }; row.append(b); setTimeout(() => b.focus({ preventScroll: true }), 0);
         } else row.append(h('span', 'lbl', `${distText(Math.hypot(m.m.x - lastP.x, m.m.z - lastP.z))} away`));
+      } else if (m.m.kind === 'jump') {
+        ic.innerHTML = svg('stunt'); k.textContent = 'Stunt jump'; t.textContent = 'Stunt jump';
+        brief.textContent = 'Hit the ramp fast and land 20 m out or more. The first landing pays $150 and $5 a metre.';
+        row.append(h('span', 'lbl', `${distText(Math.hypot(m.m.x - lastP.x, m.m.z - lastP.z))} away`));
       } else if (m.m.kind === 'shop') {
         ic.innerHTML = svg('gear'); k.textContent = 'Respray'; t.textContent = 'Respray shop';
         brief.textContent = 'Drive onto the forecourt slowly. Wanted: if the police cannot see you, they lose you, for cash. It mends punctured tyres too.';

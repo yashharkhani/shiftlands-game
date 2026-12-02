@@ -71,6 +71,10 @@ export interface World extends Terrain {
   police?: Police;
   /** (city) the cars driving the streets */
   traffic?: Traffic;
+  /** (city) the stunt jumps within r of a point: each ramp's lip, which way it launches, and its cell (an id) */
+  jumpsNear?(x: number, z: number, r: number): Array<{ x: number; z: number; dx: number; dz: number; id: string }>;
+  /** (city) the tokens to collect within r of a point, and their cells (ids) */
+  tokensNear?(x: number, z: number, r: number): Array<{ x: number; z: number; id: string }>;
   /** (city) the respray shops within r of a point: the middle of each forecourt */
   shopsNear?(x: number, z: number, r: number): Array<{ x: number; z: number }>;
   /** (city) the GPS: the way by road from (x0, z0), facing yaw, to (x1, z1), a polyline x, z, ...; null when there is none */
@@ -188,6 +192,8 @@ export interface Profile {
   /** last position, to continue from */ last?: { x: number; z: number; yaw: number; form: Form };
   /** (round 6) people met, trust per place, storylines, recent jobs, perks. Missing in older saves: the missions module fills it in. */
   story?: StorySave;
+  /** (round 17) stunt jumps landed and tokens collected (their cells, "ci,cj") */
+  jumps?: string[]; tokens?: string[];
 }
 export interface Store {
   readonly profile: Profile;
@@ -260,7 +266,7 @@ export interface StorySave {
 }
 /** something to show in the world and on the maps */
 export interface Marker {
-  id: string; kind: 'offer' | 'checkpoint' | 'next' | 'goal' | 'place' | 'shop';
+  id: string; kind: 'offer' | 'checkpoint' | 'next' | 'goal' | 'place' | 'shop' | 'jump';
   x: number; z: number; /** world height of the marker; undefined = on the surface */ y?: number;
   /** radius that counts as reaching it */ r: number;
   label?: string; /** 0xRRGGBB */ color: number;

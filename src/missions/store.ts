@@ -52,6 +52,7 @@ function sanitize(raw: unknown, d: Defaults): Profile | null {
   const l = r.last;
   if (l && typeof l === 'object' && isFinite(l.x) && isFinite(l.z) && FORMS.includes(l.form)) p.last = { x: l.x, z: l.z, yaw: num(l.yaw, 0, -100, 100), form: l.form };
   const st = sanitizeStory(r.story); if (st) p.story = st; // round 6; older saves have none and get one on first use
+  if (Array.isArray(r.jumps)) p.jumps = strs(r.jumps, []); if (Array.isArray(r.tokens)) p.tokens = strs(r.tokens, []); // round 17
   return p;
 }
 

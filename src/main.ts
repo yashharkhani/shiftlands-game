@@ -125,12 +125,22 @@ function nearSolids() {
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
 // what the vehicle can knock about: the patrol cars and the traffic (stable arrays: their `on` says who is out)
 const allMovers = [...(world.police?.movers ?? []), ...(world.traffic?.movers ?? [])];
+/** a stunt jump under way: off the lip of `j` (fast, along it), how long in the air, how high; time runs slow meanwhile */
+const stunt = { on: false, j: null as null | { x: number; z: number; dx: number; dz: number; id: string }, t: 0, top: 0, scale: 1, cool: 0 };
+/** the tokens to collect: a spinning gold piece each, the ones within 320 m (looked up again every half second) */
+const tokens = { list: [] as Array<{ x: number; z: number; id: string; y: number }>, t: 0 };
+const TOK = { M: new THREE.Matrix4(), Q: new THREE.Quaternion(), S: new THREE.Vector3(1, 1, 1), U: new THREE.Vector3(0, 1, 0) };
+const tokenMesh = (() => {
+  const m = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshStandardMaterial({ color: 0xffc23a, emissive: 0xff9a10, emissiveIntensity: 2.2, metalness: 0.6, roughness: 0.3 }), 64);
+  m.count = 0; m.frustumCulled = false; m.name = 'tokens'; scene.add(m); return m;
+})();
 /** the respray shop the vehicle is on: when it was last looked for, and whether its notice has been given */
 const shop = { t: 0, said: false };
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
   solids, movers: allMovers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
-  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); chargeCrash(k, tier); witnessCrash(tier); if (st.playing) { if (tier === 'bump') hurt(4 + 10 * k); else if (tier === 'crash') hurt(8 + 22 * k); } },
+  // (landing a stunt jump hard is part of the stunt: no bill, no damage, unless it wrecks)
+  onHit: (k, tier) => { audio.hit?.(k, tier === 'wreck'); if (stunt.on && tier !== 'wreck' && crash.last.what === 'ground') return; chargeCrash(k, tier); witnessCrash(tier); if (st.playing) { if (tier === 'bump') hurt(4 + 10 * k); else if (tier === 'crash') hurt(8 + 22 * k); } },
   // Where a wrecked vehicle is rebuilt. The jet: in the air over the crash. The boat: in open water near by, back from what
   // it hit. Wheels: on the nearest road, heading the way it was going, or (far from any road) a few metres back from the hit.
   respawn(s, nx, nz) {
@@ -346,7 +356,8 @@ function tick(dtReal: number) {
   const busy = sim.busy, jetT = busy && (sim.form === 'jet' || sim.to === 'jet'), amp = jetT ? 1 : 0.5;
   tl.seek((busy ? sim.p : 0) * DUR);
   const orbit = cine.orbit * amp * (sim.to === 'jet' || sim.to === 'boat' ? 1 : -1), wheels = sim.w('car') + sim.k;
-  const dt = live ? dtReal * (1 - 0.5 * cine.slow * amp) * crash.timeScale : 0; // a wreck plays in slow motion; a hard knock holds a moment
+  stunt.scale += ((stunt.on ? 0.42 : 1) - stunt.scale) * (1 - Math.exp(-(stunt.on ? 6 : 3) * dtReal));
+  const dt = live ? dtReal * (1 - 0.5 * cine.slow * amp) * crash.timeScale * stunt.scale : 0; // a wreck plays in slow motion; a hard knock holds a moment; a stunt jump flies in it
   const inp = input(); readThrottle = inp.throttle;
   const fwd = T1.set(Math.sin(sim.yaw), 0, Math.cos(sim.yaw));
   if (dt > 1e-5) {
@@ -366,6 +377,46 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  // ---- stunt jumps: off a ramp's lip fast and along it starts one (slow motion while it flies); on landing, how far.
+  // The first landing of each past 20 m pays: $150 and $5 a metre
+  if (live && world.jumpsNear && (sim.form === 'car' || sim.form === 'bike') && !busy) {
+    stunt.cool -= dtReal;
+    if (!stunt.on && stunt.cool <= 0 && !sim.grounded && !crash.wrecked) {
+      for (const j of world.jumpsNear(sim.pos.x, sim.pos.z, 40)) {
+        const along = (sim.pos.x - j.x) * j.dx + (sim.pos.z - j.z) * j.dz, across = Math.abs((sim.pos.x - j.x) * j.dz - (sim.pos.z - j.z) * j.dx);
+        const v = sim.speed * (Math.sin(sim.yaw) * j.dx + Math.cos(sim.yaw) * j.dz);
+        if (along > -1 && along < 6 && across < 5 && v > 12) { stunt.on = true; stunt.j = j; stunt.t = 0; stunt.top = 0; break; }
+      }
+    }
+    if (stunt.on) {
+      stunt.t += dt; stunt.top = Math.max(stunt.top, sim.alt);
+      if ((sim.grounded && stunt.t > 0.25) || crash.wrecked || stunt.t > 8) {
+        const j = stunt.j!, dist = Math.round((sim.pos.x - j.x) * j.dx + (sim.pos.z - j.z) * j.dz); stunt.on = false; stunt.cool = 2;
+        const done = profile().jumps ?? [];
+        if (crash.wrecked || dist < 20) ui.notice?.('stunt', crash.wrecked ? 'Stunt jump: crashed' : `Stunt jump: ${dist} m`, 'Not far enough: land 20 m out', '');
+        else if (done.includes(j.id)) ui.notice?.('stunt', `Stunt jump: ${dist} m`, `Done before (${done.length} landed)`, '');
+        else { const cash = 150 + 5 * dist; store.patch({ jumps: [...done, j.id] }); store.earn(cash, 40); ui.notice?.('stunt', `Stunt jump! ${dist} m`, `+$${cash}  \u00b7  ${done.length + 1} landed`, ''); audio.ui('buy'); }
+      }
+    }
+  } else if (stunt.on) stunt.on = false;
+  // ---- tokens: driven (or flown) through, collected: $25, and $250 more for every tenth
+  if ((tokens.t -= dtReal) <= 0 && world.tokensNear) {
+    tokens.t = 0.5; const got = new Set(profile().tokens ?? []);
+    tokens.list = world.tokensNear(sim.pos.x, sim.pos.z, 320).filter(q => !got.has(q.id)).slice(0, 64).map(q => ({ ...q, y: world.heightAt(q.x, q.z) + 1.25 }));
+  }
+  { const M = TOK.M, Q = TOK.Q, SC = TOK.S, up = TOK.U;
+    tokenMesh.count = tokens.list.length;
+    tokens.list.forEach((q, i) => { Q.setFromAxisAngle(up, frame.real * 1.8 + i); T2.set(q.x, q.y + Math.sin(frame.real * 2.2 + i) * 0.18, q.z); M.compose(T2, Q, SC); tokenMesh.setMatrixAt(i, M); });
+    if (tokens.list.length) tokenMesh.instanceMatrix.needsUpdate = true;
+    if (live && !crash.wrecked) for (const q of tokens.list) {
+      if (Math.hypot(sim.pos.x - q.x, sim.pos.z - q.z) > (sim.form === 'jet' ? 5 : 3.2) || Math.abs(sim.pos.y + 0.6 - q.y) > 4) continue;
+      const have = [...(profile().tokens ?? []), q.id], bonus = have.length % 10 === 0 ? 250 : 0;
+      store.patch({ tokens: have }); store.earn(25 + bonus, 10); audio.ui('buy');
+      ui.notice?.('check', `Token found: ${have.length}`, bonus ? `+$${25 + bonus}: every tenth pays $250 more` : '+$25', '');
+      T2.set(q.x, q.y, q.z); for (let k = 0; k < 24; k++) { T3.set((Math.random() - 0.5) * 6, Math.random() * 5, (Math.random() - 0.5) * 6); sparks.emit(T2, T3, { size: 0.08, grow: -0.06, life: 0.5 + Math.random() * 0.4, alpha: 1, color: [3, 2.2, 0.6], drag: 1.6 }); }
+      tokens.list = tokens.list.filter(o => o !== q); break;
+    }
+  }
   // the engine fire's countdown: then it blows apart; and once a wreck is rebuilt the vehicle is whole again
   if (dmg.burn > 0 && live && (dmg.burn -= dtReal) <= 0) { dmg.burn = 0; if (crash.state === 'ok') crash.force(28); }
   if (dmg.wasWrecked && crash.state === 'ok') mend();

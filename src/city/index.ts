@@ -164,6 +164,20 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
     crowd, police, traffic, route: createRouter(L).route,
+    jumpsNear(x: number, z: number, r: number) {
+      const out: Array<{ x: number; z: number; dx: number; dz: number; id: string }> = [];
+      for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) {
+        const j = L.jumpAt(ci, cj); if (j && !blocks.landmarkOf(ci, cj) && Math.hypot(j.x - x, j.z - z) < r) out.push({ ...j, id: `${ci},${cj}` });
+      }
+      return out;
+    },
+    tokensNear(x: number, z: number, r: number) {
+      const out: Array<{ x: number; z: number; id: string }> = [];
+      for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) {
+        const t = L.tokenAt(ci, cj); if (t && Math.hypot(t.x - x, t.z - z) < r) out.push({ ...t, id: `${ci},${cj}` });
+      }
+      return out;
+    },
     shopsNear(x: number, z: number, r: number) {
       const out: Array<{ x: number; z: number }> = [];
       for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) { const s = L.shopAt(ci, cj); if (s && Math.hypot(s.x - x, s.z - z) < r) out.push(s); }

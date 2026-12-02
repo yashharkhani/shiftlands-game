@@ -664,6 +664,13 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   tail on the bike; the merged copy of the vehicle is made again with them askew, `whole.ts dispose`), and the paint
   dulls and darkens. A wreck's rebuild makes it whole; a respray shop repairs it ($1.50 a point). Tested: six knocks
   at 30 km/h to nothing, the burn, the blow, the rebuild whole again; the merged copies stay one set (no doubles).
+- **Stage 6, stunt jumps and tokens** (`layout.ts jumpAt, tokenAt`, `blocks.ts stuntRamp`, `main.ts`): most parks
+  without a landmark have a stunt ramp (15 m long, 3.6 m up to its lip, chevrons, on posts; a floor to drive up, the
+  trees kept off its run-up and its landing), on both maps. Off the lip fast and along it starts a jump: time runs at
+  0.42 while it flies; landed 20 m out or more, the first time pays $150 and $5 a metre (saved in the profile), and a
+  hard landing that ends a stunt is not billed. Tokens: a spinning gold piece on a pavement corner in about half the
+  cells; through one, $25, and every tenth $250 more (saved). Tested: a ramp at 129 km/h with boost, 7 m up, landed
+  91 m out, paid $605; a token collected.
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),

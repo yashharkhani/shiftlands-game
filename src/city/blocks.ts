@@ -104,9 +104,11 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     f[o + 4] = ns ? 1 : 0; f[o + 5] = a0; f[o + 6] = a1; f[o + 7] = ya; f[o + 8] = yb;
   }
   let koX = 1e9, koZ = 1e9; // trees keep clear of this point (a landmark in a park)
+  let kc: number[] | null = null; // ... and of this rectangle x0, z0, x1, z1 (a stunt jump's run-up)
   let shopZ = NaN; // the block being built has a respray shop on its west kerb, here along it: nothing stands in front of it
   function tree(lv: number, x: number, z: number, s: number, kind = 0) {
     if ((x - koX) ** 2 + (z - koZ) ** 2 < 55 * 55) return;
+    if (kc && x > kc[0] && x < kc[2] && z > kc[1] && z < kc[3]) return;
     const y = L.height(x, z); if (y < WATER + 0.6) return;
     const b = (kind === 2 ? PL : TR)[lv - 1], o = b.room(), f = b.f;
     f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = rnd() * 6.283; f[o + 4] = s; f[o + 5] = 0.85 + rnd() * 0.35; f[o + 6] = pick(PAL.tree); f[o + 7] = kind;
@@ -265,6 +267,25 @@ export function makeBlocks(L: City, opts: BlockOpts) {
       const p = Math.sin(jx * 0.045) * Math.sin(jz * 0.05) + Math.sin((jx + jz) * 0.02);
       if (p > 0.55 || rnd() < 0.18) continue;
       tree(far && rnd() < 0.35 ? 1 : 2, jx, jz, 0.85 + rnd() * 0.6, rnd() < 0.18 ? 1 : 0);
+    }
+  }
+
+  /** a stunt ramp: a slab 15 m long and 7 wide rising 3.6 m to its lip, on posts, with yellow chevrons at the lip; a floor
+   *  to drive up it (FL) and solids under its high part (so nothing drives under it) */
+  function stuntRamp(j: { x: number; z: number; dx: number; dz: number }) {
+    const LEN = 15, W = 7, RISE = 3.6, ns = j.dx === 0, yaw = Math.atan2(j.dx, j.dz);
+    const sx = j.x - j.dx * LEN, sz = j.z - j.dz * LEN, yA = L.height(sx, sz), yB = L.height(j.x, j.z) + RISE;
+    const mx = (sx + j.x) / 2, mz = (sz + j.z) / 2;
+    box(2, mx, (yA + yB) / 2 - 0.7, mz, W, 0.7, LEN, K.RAMP, 0x8c8a86, 0, yaw, 0, yB - yA);
+    for (const f of [0.45, 0.7, 0.95]) { const px = sx + j.dx * LEN * f, pz = sz + j.dz * LEN * f, g = L.height(px, pz), top = yA + (yB - yA) * f - 0.7; if (top - g > 0.3) for (const sd of [-1, 1]) box(2, px + (ns ? sd * 2.8 : 0), g, pz + (ns ? 0 : sd * 2.8), 0.5, top - g, 0.5, K.PILLAR, 0xb0aca4, 0.5); }
+    for (const sd of [-1, 1]) box(3, j.x + (ns ? sd * 3.7 : -j.dx * 0.4), yB - 0.2, j.z + (ns ? -j.dz * 0.4 : sd * 3.7), ns ? 0.25 : 0.8, 1.1, ns ? 0.8 : 0.25, K.SIGN, 0xffc21a, 1);
+    const line = ns ? j.x : j.z, aS = ns ? sz : sx, aL = ns ? j.z : j.x;
+    floor(ns, line, -W / 2, W / 2, Math.min(aS, aL), Math.max(aS, aL), aS < aL ? yA : yB, aS < aL ? yB : yA);
+    for (let k = 0; k < 5; k++) { // under it: solid where it is too low to pass and too high to drive up onto from the side
+      const f0 = k / 5, f1 = (k + 1) / 5, y0 = yA + (yB - yA) * f0, g = L.height(sx + j.dx * LEN * f0, sz + j.dz * LEN * f0);
+      if (y0 - g < 0.9) continue;
+      const cx = sx + j.dx * LEN * (f0 + f1) / 2, cz = sz + j.dz * LEN * (f0 + f1) / 2, hl = LEN / 10;
+      solidBox(cx, cz, ns ? W / 2 : hl, ns ? hl : W / 2, y0 - 0.3 - (yB - yA) / LEN * 2.6);
     }
   }
 
@@ -519,8 +540,16 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     else {
       const lm0 = landmarkOf(ci, cj);
       const lmIn = !!lm0 && lm0.x >= x0 && lm0.x < x1 && lm0.z >= z0 && lm0.z < z1;
-      koX = koZ = 1e9;
+      koX = koZ = 1e9; kc = null;
       if (lmIn) { buildLandmark(lm0!); koX = lm0!.x; koZ = lm0!.z; }
+      // a stunt jump in a park (not one with a landmark): a ramp, its run-up from the park's edge and its landing clear of trees
+      const jp = !lm0 ? L.jumpAt(ci, cj) : null;
+      if (jp) {
+        koX = jp.x + jp.dx * 40; koZ = jp.z + jp.dz * 40;
+        const a0 = -320, a1 = 95, w = 9; // (along the launch, from the lip)
+        kc = [Math.min(jp.x + jp.dx * a0, jp.x + jp.dx * a1) - (jp.dx ? 0 : w), Math.min(jp.z + jp.dz * a0, jp.z + jp.dz * a1) - (jp.dz ? 0 : w), Math.max(jp.x + jp.dx * a0, jp.x + jp.dx * a1) + (jp.dx ? 0 : w), Math.max(jp.z + jp.dz * a0, jp.z + jp.dz * a1) + (jp.dz ? 0 : w)];
+        stuntRamp(jp);
+      }
       const lmHere = lmIn && lm0!.type !== 'wheel'; // a wheel stands in a park that still has its trees
       farGlows = GL.length;
       // the park choice uses the hash the ground paints lawns from (same street block indices in ordinary cells)

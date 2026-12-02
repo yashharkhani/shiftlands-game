@@ -177,6 +177,33 @@ export function makeCity(seed: number) {
     return { x, z };
   }
 
+  /** A stunt jump in a park cell, or null (most parks have one; blocks.ts builds it and keeps the trees off its run and
+   *  its landing; a park with a landmark has none, city/index.ts checks). (x, z): the ramp's lip, 40 m before the cell's
+   *  middle; (dx, dz): the way it launches, along x or z. */
+  const SJUMP = salt(11);
+  function jumpAt(ci: number, cj: number) {
+    if (cellType(ci, cj) !== Cell.PARK) return null;
+    const h = h2(ci, cj, SJUMP); if (u24(h) >= 0.85) return null;
+    const along = (h & 1) === 0, sg = (h & 2) ? 1 : -1, dx = along ? 0 : sg, dz = along ? sg : 0, cx = (ci + 0.5) * G, cz = (cj + 0.5) * G;
+    const x = cx - dx * 40, z = cz - dz * 40;
+    for (const k of [-1.2, 0, 1, 2]) if (height(cx + dx * 40 * k, cz + dz * 40 * k) < WATER + 1.5) return null;
+    return { x, z, dx, dz };
+  }
+  /** A token to collect in a cell (about half of them), on a pavement corner at a junction inside it, or null */
+  const STOK = salt(12);
+  function tokenAt(ci: number, cj: number) {
+    const h = h2(ci, cj, STOK); if (u24(h) >= 0.5) return null;
+    const t = cellType(ci, cj); if (t === Cell.AIR_L || t === Cell.AIR_R) return null;
+    const md = modeOf(t), nI = nOf(ci, SX), nJ = nOf(cj, SZ), hb = pcg(h), hc = pcg(hb);
+    // an interior street where the cell keeps them, else the avenue on its south-west corner
+    const k = md === 0 ? 1 + (hb % (nI - 1)) : md === 1 ? nI >> 1 : 0, m = md === 0 ? 1 + (hc % (nJ - 1)) : md === 1 ? nJ >> 1 : 0;
+    const lx = ci * G + k * (G / nI), lz = cj * G + m * (G / nJ);
+    const cx = k === 0 ? (isHwy(ci, PHX) ? 2 : 1) : 0, cz = m === 0 ? (isHwy(cj, PHZ) ? 2 : 1) : 0;
+    const sx = (hc & 4) ? 1 : -1, sz = (hc & 8) ? 1 : -1, x = lx + sx * (HW[cx] + 2.2), z = lz + sz * (HW[cz] + 2.2);
+    if (fC(x, z) < LANDC + 0.005 || height(x, z) < WATER + 0.8) return null;
+    return { x, z };
+  }
+
   /** how built-up, 0..1: downtown cores (one per metro cell) over a low base */
   function density(x: number, z: number) {
     const mi = Math.floor(x / MC), mj = Math.floor(z / MC);
@@ -294,7 +321,7 @@ export function makeCity(seed: number) {
   return {
     seed, P, salts: { SX, SZ, SCELL, SBLK, SMET, SLOT, SNAME }, PHX, PHZ,
     // CPU
-    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, shopAt, density, core, nearestRoad, blockHash,
+    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, shopAt, jumpAt, tokenAt, density, core, nearestRoad, blockHash,
     // GPU
     gC, gA, gI, gAxis, gCls, gHeight, gDensity, gHwy, gBlock,
   };
