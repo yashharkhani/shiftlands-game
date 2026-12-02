@@ -316,7 +316,7 @@ export const CSS = `
 #sl-map .vig{position:absolute;inset:0;pointer-events:none;background:linear-gradient(rgba(26,12,4,.7),transparent 14%),linear-gradient(0deg,rgba(26,12,4,.5),transparent 12%)}
 #sl-map .legend{position:absolute;left:clamp(14px,3vw,36px);bottom:48px;display:flex;gap:16px;color:var(--dim);font-size:9px;pointer-events:none;flex-wrap:wrap}
 #sl-map .legend span{display:flex;align-items:center;gap:6px}
-#sl-map .legend i{width:8px;height:8px;border-radius:50%;background:var(--hot)}
+#sl-map .legend i{width:8px;height:8px;border-radius:50%;background:var(--hot)}#sl-map .legend i.wp{background:#b45cff}
 #sl-map .legend i.q{background:none;border:1px solid var(--ink)}
 #m-card{position:absolute;left:clamp(14px,3vw,36px);top:70px;width:min(320px,calc(100vw - 28px));padding:16px;display:none;z-index:3}
 #m-card .k{display:flex;align-items:center;gap:8px;color:var(--hot)}

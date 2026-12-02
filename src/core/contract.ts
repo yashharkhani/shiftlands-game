@@ -71,6 +71,8 @@ export interface World extends Terrain {
   police?: Police;
   /** (city) the cars driving the streets */
   traffic?: Traffic;
+  /** (city) the GPS: the way by road from (x0, z0), facing yaw, to (x1, z1), a polyline x, z, ...; null when there is none */
+  route?(x0: number, z0: number, yaw: number, x1: number, z1: number): number[] | null;
 }
 /** something that moves and can be knocked (a patrol car): a capsule (half width hx, half length hz) on the ground with
  *  its own velocity and mass (t). The same shape as the crash module's Mover. */

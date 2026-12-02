@@ -146,6 +146,36 @@ export function drawArrow(ctx: CanvasRenderingContext2D, x: number, y: number, r
 const isTop = (k: string) => k === 'offer' || k === 'next' || k === 'goal' || k === 'checkpoint';
 
 /** Round, heading-up minimap on a canvas. */
+/** A GPS route on a map: a polyline x, z, ... in the world, and its colour. */
+export interface MapRoute { pts: number[]; color: string }
+/** the colours: the way to the mission's next point, and to the player's waypoint */
+export const ROUTE_MISSION = '#ffb020', ROUTE_WAYPOINT = '#b45cff';
+/** where along a route the vehicle is: the index of the first point still ahead (the polyline is drawn from the vehicle on) */
+export function routeAhead(pts: number[], x: number, z: number) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const ax = pts[i], az = pts[i + 1], bx = pts[i + 2], bz = pts[i + 3], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0, d = (ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2;
+    if (d < bd) { bd = d; best = i + 2; }
+  }
+  return { i: best, d: Math.sqrt(bd) };
+}
+/** draw a route from the vehicle on, through `proj` (world to screen, into out[0], out[1]): a dark edge under a bright line */
+function drawRoute(ctx: CanvasRenderingContext2D, r: MapRoute, px: number, pz: number, proj: (x: number, z: number, out: number[]) => void, w: number) {
+  const out = [0, 0], { i } = routeAhead(r.pts, px, pz);
+  ctx.beginPath(); proj(px, pz, out); ctx.moveTo(out[0], out[1]);
+  for (let k = i; k + 1 < r.pts.length; k += 2) { proj(r.pts[k], r.pts[k + 1], out); ctx.lineTo(out[0], out[1]); }
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.lineWidth = w + 3; ctx.strokeStyle = 'rgba(20,12,8,.75)'; ctx.stroke();
+  ctx.lineWidth = w; ctx.strokeStyle = r.color; ctx.stroke();
+}
+/** the player's waypoint: a violet pin */
+function drawPin(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y - s * 1.6, s, Math.PI * 0.8, Math.PI * 2.2); ctx.closePath();
+  ctx.fillStyle = '#b45cff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,246,234,.95)'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y - s * 1.6, s * 0.38, 0, 6.2832); ctx.fillStyle = 'rgba(255,246,234,.95)'; ctx.fill();
+}
+
 export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private css = 200; private dpr = 1;
@@ -159,7 +189,7 @@ export class Minimap {
     if (css === this.css && dpr === this.dpr && this.cv.width === px) return;
     this.css = css; this.dpr = dpr; this.cv.width = this.cv.height = px;
   }
-  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean, police?: ReadonlyArray<{ x: number; z: number; kind: string }>) {
+  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean, police?: ReadonlyArray<{ x: number; z: number; kind: string }>, routes: MapRoute[] = [], pin: { x: number; z: number } | null = null) {
     const ctx = this.ctx, S = this.css, R = S / 2, dpr = this.dpr, q = this.q;
     // zoom out with speed, further in the air
     const target = 2.6 + Math.min(Math.abs(p.speed), 90) * 0.045 + (p.alt > 12 ? Math.min(p.alt, 300) * 0.012 + 1 : 0);
@@ -176,7 +206,10 @@ export class Minimap {
     ctx.restore();
     const cy = Math.cos(p.yaw), sy = Math.sin(p.yaw), pulse = reduced ? 0 : (this.t % 1.4) / 1.4;
     const proj = (wx: number, wz: number) => { const a = -(wx - p.x) * ppm, b = -(wz - p.z) * ppm; q[0] = a * cy - b * sy; q[1] = a * sy + b * cy; };
-    for (const mm of markers) if (mm.m.kind === 'next') {
+    // the GPS routes, from the vehicle on; the straight line to the next point only when there is no route to it
+    for (const r of routes) drawRoute(ctx, r, p.x, p.z, (wx, wz, out) => { proj(wx, wz); out[0] = R + q[0]; out[1] = R + q[1]; }, 3.2);
+    if (pin) { proj(pin.x, pin.z); let x = q[0], y = q[1]; const d = Math.hypot(x, y), lim = R - 12; if (d > lim) { x *= lim / d; y *= lim / d; } drawPin(ctx, R + x, R + y, 5); }
+    if (!routes.some(r => r.color === ROUTE_MISSION)) for (const mm of markers) if (mm.m.kind === 'next') {
       proj(mm.m.x, mm.m.z); let x = q[0], y = q[1]; const d = Math.hypot(x, y), lim = R - 6;
       if (d > lim) { x *= lim / d; y *= lim / d; }
       ctx.beginPath(); ctx.moveTo(R, R); ctx.lineTo(R + x, R + y); ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,106,42,.9)'; ctx.stroke(); ctx.setLineDash([]);
@@ -229,7 +262,7 @@ export class BigMap {
     this.scale = Math.min(160, Math.max(1.5, this.scale * f));
     this.cx = w[0] + (sx - this.W / 2) * this.scale; this.cz = w[1] + (sy - this.H / 2) * this.scale;
   }
-  draw(dt: number, p: PlayerState, markers: MapMarker[], label: (m: MapMarker) => string | null, reduced: boolean, selected: string | null) {
+  draw(dt: number, p: PlayerState, markers: MapMarker[], label: (m: MapMarker) => string | null, reduced: boolean, selected: string | null, routes: MapRoute[] = [], pin: { x: number; z: number } | null = null) {
     const ctx = this.ctx, W = this.W, H = this.H, q = this.q; this.t += dt;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = '#241912'; ctx.fillRect(0, 0, W, H);
@@ -245,7 +278,9 @@ export class BigMap {
     ctx.stroke();
     const pulse = reduced ? 0 : (this.t % 1.4) / 1.4;
     this.toScreen(p.x, p.z, q); const px = q[0], py = q[1];
-    for (const mm of markers) if (mm.m.kind === 'next') { this.toScreen(mm.m.x, mm.m.z, q); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(q[0], q[1]); ctx.setLineDash([6, 5]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,106,42,.9)'; ctx.stroke(); ctx.setLineDash([]); }
+    for (const r of routes) drawRoute(ctx, r, p.x, p.z, (wx, wz, out) => this.toScreen(wx, wz, out), 4);
+    if (pin) { this.toScreen(pin.x, pin.z, q); drawPin(ctx, q[0], q[1], 7); this.toScreen(p.x, p.z, q); }
+    if (!routes.some(r => r.color === ROUTE_MISSION)) for (const mm of markers) if (mm.m.kind === 'next') { this.toScreen(mm.m.x, mm.m.z, q); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(q[0], q[1]); ctx.setLineDash([6, 5]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,106,42,.9)'; ctx.stroke(); ctx.setLineDash([]); }
     ctx.font = `600 10px ${MONO}`; ctx.textBaseline = 'middle';
     const cand: { text: string; x: number; y: number; pr: number }[] = [];
     for (let pass = 0; pass < 2; pass++) for (const mm of markers) {

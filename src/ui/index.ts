@@ -3,7 +3,7 @@ import { animate, stagger } from 'animejs';
 import type { ActiveMission, Contact, Form, GameEvent, Journal, Marker, Mission, PlayerState, RadioLine, Screen, UI, UIDeps, Variant } from '../core/contract';
 import { FORMS } from '../core/contract';
 import { FORM_NAMES, MISSION_NAMES, STAR, svg } from './icons';
-import { BigMap, MapMarker, Minimap, TileCache } from './maptiles';
+import { BigMap, MapMarker, Minimap, TileCache, routeAhead, ROUTE_MISSION, ROUTE_WAYPOINT, type MapRoute } from './maptiles';
 import { CSS } from './style';
 
 // ------------------------------------------------------------------ touch input (not in the contract: main.ts reads this)
@@ -509,6 +509,24 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
 
   // ---- markers + place name cache
   let mk: MapMarker[] = [], mkT = 99, plT = 99, shownPlace = '', shownUnit = '';
+  // ---- the GPS: the way by road to the mission's next point, and to the player's waypoint (set on the big map). Worked
+  // out again every 1.5 s, at once when a target changes or the vehicle leaves the way; on wheels only (a boat or a jet
+  // goes straight, with the dashed line)
+  const nav = { t: 0, routes: [] as MapRoute[], wp: null as { x: number; z: number } | null, mKey: '', wKey: '', mission: null as number[] | null, way: null as number[] | null };
+  function updateNav(dt: number, p: PlayerState) {
+    nav.t -= dt;
+    if (nav.wp && Math.hypot(nav.wp.x - p.x, nav.wp.z - p.z) < 35) { nav.wp = null; toast('check', 'Waypoint reached', '', '', 2200); }
+    const nx = mk.find(m => m.m.kind === 'next'), mKey = nx ? `${Math.round(nx.m.x)},${Math.round(nx.m.z)}` : '', wKey = nav.wp ? `${Math.round(nav.wp.x)},${Math.round(nav.wp.z)}` : '';
+    const off = (r: number[] | null) => !!r && routeAhead(r, p.x, p.z).d > 28;
+    if (nav.t > 0 && mKey === nav.mKey && wKey === nav.wKey && !off(nav.mission) && !off(nav.way)) return;
+    nav.t = 1.5; nav.mKey = mKey; nav.wKey = wKey;
+    const wheels = (p.form === 'car' || p.form === 'bike') && !p.busy;
+    const go = (x: number, z: number) => (wheels && world.route ? world.route(p.x, p.z, p.yaw, x, z) : null);
+    nav.mission = nx ? go(nx.m.x, nx.m.z) : null; nav.way = nav.wp ? go(nav.wp.x, nav.wp.z) : null;
+    nav.routes = [...(nav.way ? [{ pts: nav.way, color: ROUTE_WAYPOINT }] : []), ...(nav.mission ? [{ pts: nav.mission, color: ROUTE_MISSION }] : [])];
+  }
+  /** set (or, with null, clear) the waypoint */
+  function setWaypoint(w: { x: number; z: number } | null) { nav.wp = w; nav.t = 0; updateNav(0, lastP); }
   const isFound = (m: Marker, d: Set<string>) => m.kind !== 'place' || d.has(m.id) || (!!m.ref && d.has(m.ref));
   function refreshMarkers() { const d = discovered(); mk = missions.markers().map(m => ({ m, found: isFound(m, d) || (m.kind === 'place' && d.has(m.id.slice(6))) })); }
   const hinted = new Set<string>();
@@ -565,7 +583,8 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     // maps
     mkT += dt; if (mkT > 0.25) { mkT = 0; refreshMarkers(); }
     plT += dt; if (plT > 0.5) { plT = 0; refreshPlace(p); }
-    mini.draw(dt, p, mk, reduced, stars > 0 ? ps!.units : undefined);
+    updateNav(dt, p);
+    mini.draw(dt, p, mk, reduced, stars > 0 ? ps!.units : undefined, nav.routes, nav.wp);
     ob.tick(p);
   }
 
@@ -638,7 +657,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   const mapScr = (() => {
     const el = h('div', 'scr', '', 'sl-map'); const cv = document.createElement('canvas'); cv.setAttribute('aria-label', 'World map'); el.append(cv, h('div', 'vig'));
     el.insertAdjacentHTML('beforeend', `<div class="top"><button id="m-close" style="pointer-events:auto">${svg('close')}Close <kbd>M</kbd></button><h1>Map</h1><button id="m-journal" style="pointer-events:auto">${svg('book')}Journal <kbd>J</kbd></button><span class="lbl sp">Drag to pan · wheel to zoom · tap a town, dock or airstrip to travel</span></div>
-      <div class="legend"><span><i></i>Mission</span><span>${svg('town')}Found place</span><span><i class="q"></i>Not found yet ?</span></div>
+      <div class="legend"><span><i class="wp"></i>Click the map: waypoint</span><span><i></i>Mission</span><span>${svg('town')}Found place</span><span><i class="q"></i>Not found yet ?</span></div>
       <div class="zoom"><button id="m-in" aria-label="Zoom in">${svg('plus')}</button><button id="m-out" aria-label="Zoom out">${svg('minus')}</button><button id="m-me" aria-label="Centre on me">${svg('locate')}</button></div>
       <div id="m-card" class="glass"><button class="x" aria-label="Close card">${svg('close')}</button><div class="k"><span class="mi"></span><span class="lbl mk"></span></div><div class="t"></div><p class="brief"></p><div class="meta"></div><div class="row" style="display:flex;gap:10px"></div></div>`);
     const big = new BigMap(cv, cache); const card = $(el, '#m-card'); let selId: string | null = null; let raf = 0, last = 0, stT = 99;
@@ -693,10 +712,12 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
       let best: MapMarker | null = null, bd = 22 * 22; const q = [0, 0];
       for (const m of mk) { if (m.m.kind === 'checkpoint') continue; big.toScreen(m.m.x, m.m.z, q); const d = (q[0] - sx) ** 2 + (q[1] - sy) ** 2; const pr = m.m.kind === 'offer' ? 0.6 : 1; if (d * pr < bd) { bd = d * pr; best = m; } }
       select(best ? best.m.id : null);
+      // nothing there: a waypoint (or, on the one there is, none)
+      if (!best) { const w = [0, 0]; big.toWorld(sx, sy, w); if (nav.wp) { big.toScreen(nav.wp.x, nav.wp.z, q); if ((q[0] - sx) ** 2 + (q[1] - sy - 10) ** 2 < 20 * 20) { setWaypoint(null); return; } } setWaypoint({ x: w[0], z: w[1] }); }
     }
     function frame(t: number) {
       const dt = Math.min(0.1, (t - last) / 1000 || 0.016); last = t; stT += dt; if (stT > 0.5) { stT = 0; refreshMarkers(); if (selId && !card.style.display.includes('none')) { /* keep */ } }
-      big.draw(dt, lastP, mk, label, reduced, selId);
+      big.draw(dt, lastP, mk, label, reduced, selId, nav.routes, nav.wp);
       raf = requestAnimationFrame(frame);
     }
     void found;
@@ -760,6 +781,8 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     },
     loading(progress: number, text: string) { loadBar().style.width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + '%'; setText(loadText(), text); },
   };
+  Object.defineProperty(ui, 'nav', { value: nav, enumerable: false }); // (tests)
+  Object.defineProperty(ui, 'setWaypoint', { value: setWaypoint, enumerable: false });
   screens.loading.el.classList.add('on');
   return ui;
 }

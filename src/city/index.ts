@@ -20,6 +20,7 @@ import { createMood } from './mood';
 import { createCrowd } from './crowd';
 import { createPolice } from './police';
 import { createTraffic } from './traffic';
+import { createRouter } from './route';
 
 const BUDGET = { stream: 0.4, backlog: 1.5, catchUp: 2.0 };
 
@@ -162,7 +163,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     },
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
-    crowd, police, traffic,
+    crowd, police, traffic, route: createRouter(L).route,
   };
   void time;
   Object.defineProperty(world, 'stats', { value: stats, enumerable: false });

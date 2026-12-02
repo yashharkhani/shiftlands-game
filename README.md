@@ -633,6 +633,13 @@ Each stage is tested in the game, pushed, and checked on the live site before th
     longest 6 to 17 s), about 37 km/h on average; a car held up behind the parked player passes it without touching.
     `?notraffic` turns them off (the crash suite uses it: they are random). Frame time: 1 to 3 ms more on the light
     setting (24 and 25 fps without, 22 and 24 with, measured in turn).
+- **Stage 2, GPS** (`city/route.ts`, `ui/maptiles.ts`): the quickest way by road, over the street grid's junctions
+  (A*; cost in time: length over a speed by road class, highways quickest, a little for each turn, more for turning
+  back), drawn on the minimap and the big map from the vehicle on: amber to the mission's next point (instead of the
+  straight dashed line), violet to a waypoint. Click empty space on the big map to set a waypoint; click the pin to
+  clear it; it clears itself when reached. Worked out again every 1.5 s, and at once when a target changes or the
+  vehicle leaves the way (28 m off); on wheels only (a boat or a jet keeps the straight line). Routes to points 0.5 to
+  2.5 km away: 2 to 4 ms each, all on roads, 1.3 to 1.6 times the straight distance.
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
