@@ -38,8 +38,11 @@ interface Car {
   /** held up behind something stopped that is not waiting at a light (the player, a knocked car): how long, and how far
    *  out it has swung to get past (0..1) */
   blockT: number; pass: number;
+  /** its place in the pool; the car that stopped it last (-1: none, or not a car of the pool); a car it ignores for a
+   *  moment to get out of a stand-off (two cars each waiting for the other) */
+  id: number; blocker: number; ignore: number; ignoreT: number;
 }
-const blank = (): Car => ({ on: false, x: 0, y: 0, z: 0, yaw: 0, speed: 0, ns: true, line: 0, dir: 1, cls: 0, ln: 0, jl: 0, jc: 0, decided: false, turn: null, k: 0, tint: 0, hx: 1, hz: 2.3, kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 1, blockT: 0, pass: 0 });
+const blank = (): Car => ({ on: false, x: 0, y: 0, z: 0, yaw: 0, speed: 0, ns: true, line: 0, dir: 1, cls: 0, ln: 0, jl: 0, jc: 0, decided: false, turn: null, k: 0, tint: 0, hx: 1, hz: 2.3, kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 1, blockT: 0, pass: 0, id: 0, blocker: -1, ignore: -1, ignoreT: 0 });
 
 /** someone on foot, as the crowd keeps them (only what the traffic reads) */
 interface Walker { on: boolean; st: number; x: number; z: number; px: number; pz: number }
@@ -57,7 +60,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
   const { SX, SZ } = L.salts;
   const N = o.low ? 36 : 70, R = o.low ? 240 : 300, NEAR = o.low ? 45 : 70;
   const AX = newAxis(), RS: Roads = { x: newAxis(), z: newAxis(), cx: 0, cz: 0, ex: 0, ez: 0, cell: Cell.NORMAL };
-  const cars = Array.from({ length: N }, blank);
+  const cars = Array.from({ length: N }, blank); cars.forEach((c, i) => { c.id = i; });
 
   // ---------------------------------------------------------------- what is drawn: near (the detailed body) and far
   const cP = new Float32Array(N * 4), cM = new Float32Array(N * 4);
@@ -129,7 +132,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
       if (cars.some(q => q.on && q !== c && Math.abs(q.x - x) < 14 && Math.abs(q.z - z) < 14)) continue;
       const u = Math.random(), kk = MIX.findIndex(m => u < m), T = CAR_TYPES[kk];
       Object.assign(c, { on: true, x, z, y: L.height(x, z), ns, line, dir, cls, ln, k: kk, tint: PAINT[Math.floor(Math.random() * PAINT.length)], hx: T.W / 2, hz: T.L / 2,
-        kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 0.85 + Math.random() * 0.25, blockT: 0, pass: 0 });
+        kx: 0, kz: 0, ks: 0, stun: 0, wait: 0, brake: 0, pull: 0, still: 0, pace: 0.85 + Math.random() * 0.25, blockT: 0, pass: 0, blocker: -1, ignore: -1, ignoreT: 0 });
       c.yaw = ns ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       c.speed = VMAX[cls] * c.pace * 0.8;
       toJunction(c);
@@ -185,7 +188,8 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
     /** something ahead. `odd`: it may stand still for no reason of the road's (the player, a knocked car): held up behind
      *  one for a moment, the car swings out to its left at a crawl until it has a car's width of room, goes by, and stays
      *  out until it is past */
-    const ahead = (ox: number, oz: number, ovx: number, ovz: number, ohz: number, odd = false) => {
+    let stopBy = -1;
+    const ahead = (ox: number, oz: number, ovx: number, ovz: number, ohz: number, odd = false, who = -1) => {
       const dx = ox - c.x, dz = oz - c.z, al = dx * fx + dz * fz, lt = dx * fz - dz * fx, vo = Math.max(0, ovx * fx + ovz * fz); // (lt: to its left)
       if (odd && vo < 0.6 && al > -(c.hz + ohz + 3) && al - c.hz - ohz < 14 && Math.abs(lt) < 3.6) {
         passing = true;
@@ -196,8 +200,16 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
       const gap = al - c.hz - ohz - (odd && vo < 0.6 ? 2.5 : 0), s = 3 + c.speed * 0.9; // (stopped short of an odd one: room to swing out)
       if (gap < 1.2) want = 0;
       else { want = Math.min(want, vo + Math.sqrt(2 * 5 * Math.max(0, gap - 2))); if (gap < s) want = Math.min(want, vo * gap / s + (gap - 1.2) * 0.4); }
+      if (want < 0.3) stopBy = who;
     };
-    for (const q of cars) if (q.on && q !== c && Math.abs(q.x - c.x) < 44 && Math.abs(q.z - c.z) < 44) ahead(q.x, q.z, Math.sin(q.yaw) * q.speed, Math.cos(q.yaw) * q.speed, q.hz, q.stun > 0 || q.blockT > 2);
+    for (const q of cars) if (q.on && q !== c && !(q.id === c.ignore && c.ignoreT > 0) && Math.abs(q.x - c.x) < 44 && Math.abs(q.z - c.z) < 44) ahead(q.x, q.z, Math.sin(q.yaw) * q.speed, Math.cos(q.yaw) * q.speed, q.hz, q.stun > 0 || q.blockT > 2, q.id);
+    c.blocker = stopBy; c.ignoreT = Math.max(0, c.ignoreT - dt);
+    // a stand-off (each stopped by the other for a while): the one more out of line with its lane goes, ignoring the other
+    // for a moment, and straightens up; then the other has its way
+    if (c.still > 4 && c.blocker >= 0 && cars[c.blocker].blocker === c.id && cars[c.blocker].ignoreT <= 0) {
+      const mis = (q: Car) => Math.abs(wrap(q.yaw - (q.ns ? (q.dir > 0 ? 0 : Math.PI) : (q.dir > 0 ? Math.PI / 2 : -Math.PI / 2))));
+      if (mis(c) >= mis(cars[c.blocker])) { c.ignore = c.blocker; c.ignoreT = 3; want = Math.max(want, 2); }
+    }
     if (o.police) for (const m of o.police.movers) if (m.on && Math.abs(m.x - c.x) < 44 && Math.abs(m.z - c.z) < 44) {
       ahead(m.x, m.z, m.vx, m.vz, m.hz, true);
       // a patrol car in a chase coming up behind: pull over to the kerb and let it by
@@ -250,7 +262,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
         if (!c.on) { if (Math.random() < dt * 4) place(c, p, R * 0.55, R, true); continue; }
         drive(c, dt);
         const d = Math.hypot(c.x - p.x, c.z - p.z);
-        if (d > R + 70 || (c.still > 40 && d > 60 && !inView(c.x, c.z))) c.on = false;
+        if (d > R + 70 || (c.still > 40 && d > 60 && !inView(c.x, c.z)) || (c.still > 60 && d > 100)) c.on = false;
       }
       // ---- to the GPU
       if (Math.abs(p.x - ax) > 2048 || Math.abs(p.z - az) > 2048) { ax = Math.round(p.x / 1024) * 1024; az = Math.round(p.z / 1024) * 1024; for (const m of meshes) m.position.set(ax, 0, az); }
