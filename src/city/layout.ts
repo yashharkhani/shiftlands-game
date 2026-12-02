@@ -163,6 +163,20 @@ export function makeCity(seed: number) {
     return m + 12;
   }
 
+  /** A respray shop in a cell, or null: about a third of the ordinary and big cells have one, in their south-west block
+   *  facing the avenue on the cell's west side (not a highway: its viaduct ramps climb the outer lane there). (x, z) is
+   *  the middle of its forecourt, between the pavement and the garage door; the garage stands east of it. */
+  const SSHOP = salt(10);
+  function shopAt(ci: number, cj: number) {
+    if (u24(h2(ci, cj, SSHOP)) >= 0.33) return null;
+    const t = cellType(ci, cj); if (t !== Cell.NORMAL && t !== Cell.BIG) return null;
+    if (isHwy(ci, PHX) || airLeft(ci - 1, cj)) return null;
+    const cs = isHwy(cj, PHZ) ? 2 : 1, x0 = ci * G, z0 = cj * G;
+    const x = x0 + HW[1] + SW[1] + 3.5, z = z0 + HW[cs] + SW[cs] + 14;
+    if (fC(x, z) < LANDC + 0.01 || fC(x0, z) < LANDC + 0.01 || height(x, z) < WATER + 1) return null;
+    return { x, z };
+  }
+
   /** how built-up, 0..1: downtown cores (one per metro cell) over a low base */
   function density(x: number, z: number) {
     const mi = Math.floor(x / MC), mj = Math.floor(z / MC);
@@ -280,7 +294,7 @@ export function makeCity(seed: number) {
   return {
     seed, P, salts: { SX, SZ, SCELL, SBLK, SMET, SLOT, SNAME }, PHX, PHZ,
     // CPU
-    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, density, core, nearestRoad, blockHash,
+    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, shopAt, density, core, nearestRoad, blockHash,
     // GPU
     gC, gA, gI, gAxis, gCls, gHeight, gDensity, gHwy, gBlock,
   };

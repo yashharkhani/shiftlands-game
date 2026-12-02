@@ -71,6 +71,8 @@ export interface World extends Terrain {
   police?: Police;
   /** (city) the cars driving the streets */
   traffic?: Traffic;
+  /** (city) the respray shops within r of a point: the middle of each forecourt */
+  shopsNear?(x: number, z: number, r: number): Array<{ x: number; z: number }>;
   /** (city) the GPS: the way by road from (x0, z0), facing yaw, to (x1, z1), a polyline x, z, ...; null when there is none */
   route?(x0: number, z0: number, yaw: number, x1: number, z1: number): number[] | null;
 }
@@ -85,7 +87,8 @@ export interface PoliceState {
   /** the units in the chase, for the maps */ units: Array<{ x: number; z: number; kind: PoliceKind }>;
 }
 export type PoliceEvent = { type: 'wanted'; stars: number }
-  /** fine: what it costs (the game sets what it actually took before the UI hears of it) */ | { type: 'busted'; stars: number; fine: number } | { type: 'escaped' };
+  /** fine: what it costs (the game sets what it actually took before the UI hears of it) */ | { type: 'busted'; stars: number; fine: number } | { type: 'escaped' }
+  /** a roadblock has been set up ahead; the player drove over a spike strip */ | { type: 'roadblock' } | { type: 'spiked' };
 export interface Police {
   readonly state: PoliceState;
   /** the patrol cars, for the crash module (always the same array; `on` says which are out) */
@@ -96,6 +99,8 @@ export interface Police {
   update(dt: number, p: PlayerState, o: { wrecked: boolean; camera: THREE.Camera }): void;
   /** call off the chase at once (after a bust, a new game) */
   clear(): void;
+  /** (a respray shop) they have lost the player: no stars, the units leave */
+  lose(): void;
   /** draw one of each unit out of sight, so the pipelines are built behind the loading screen */
   warm(on: boolean): void;
   on(cb: (e: PoliceEvent) => void): () => void;
@@ -249,7 +254,7 @@ export interface StorySave {
 }
 /** something to show in the world and on the maps */
 export interface Marker {
-  id: string; kind: 'offer' | 'checkpoint' | 'next' | 'goal' | 'place';
+  id: string; kind: 'offer' | 'checkpoint' | 'next' | 'goal' | 'place' | 'shop';
   x: number; z: number; /** world height of the marker; undefined = on the surface */ y?: number;
   /** radius that counts as reaching it */ r: number;
   label?: string; /** 0xRRGGBB */ color: number;
@@ -328,6 +333,8 @@ export interface UI {
   readonly previewId: string | null;
   /** (crashes) a repair bill was just taken from the cash: say so, and the cash flashes */
   charged?(cost: number, wreck: boolean): void;
+  /** a short notice in the HUD (icon name, a line, a smaller line; 'wnt' red, 'dmg' a cost) */
+  notice?(icon: string, title: string, sub?: string, kind?: '' | 'wnt' | 'dmg'): void;
 }
 export interface UIDeps { world: World; missions: Missions; store: Store; garage: Garage; variants: Variant[]; actions: Actions }
 // src/ui/index.ts must export:  createUI(root: HTMLElement, deps: UIDeps): UI

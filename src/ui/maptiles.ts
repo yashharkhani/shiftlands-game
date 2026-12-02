@@ -128,6 +128,8 @@ export function drawMarker(ctx: CanvasRenderingContext2D, mm: MapMarker, x: numb
     ctx.beginPath(); ctx.arc(0, 0, s * 0.45, 0, 6.2832); ctx.lineWidth = 2; ctx.strokeStyle = DONE; ctx.stroke();
   } else if (m.kind === 'goal') {
     glyph('race', s, DONE, '#10261e');
+  } else if (m.kind === 'shop') {
+    glyph('gear', s * 0.85, '#ff3a8a', '#1a0c04');
   } else if (found) {
     glyph(String(m.icon ?? 'landmark'), s * 0.82, 'rgba(26,18,12,.85)', INK);
   } else {

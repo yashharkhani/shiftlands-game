@@ -419,6 +419,8 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   world.police?.on(e => {
     if (e.type === 'wanted' && e.stars === 1) toast('bolt', 'Wanted', 'The police are on their way. Get out of sight.', 'wnt', 4200);
     else if (e.type === 'escaped') toast('check', 'You lost them', 'The police have given up', '', 3600);
+    else if (e.type === 'roadblock') toast('bolt', 'Roadblock ahead', 'They have closed the road: find another way', 'wnt', 3600);
+    else if (e.type === 'spiked') toast('bolt', 'Spike strip', 'Tyres punctured: a respray shop mends them', 'wnt', 4600);
     else if (e.type === 'busted') {
       $(hBusted, '.lbl').textContent = e.fine > 0 ? `Fine ${money(e.fine)}` : 'No cash to fine';
       hBusted.classList.add('on'); if (bustTimer) clearTimeout(bustTimer); bustTimer = setTimeout(() => { hBusted.classList.remove('on'); bustTimer = 0; }, 3000);
@@ -528,7 +530,11 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   /** set (or, with null, clear) the waypoint */
   function setWaypoint(w: { x: number; z: number } | null) { nav.wp = w; nav.t = 0; updateNav(0, lastP); }
   const isFound = (m: Marker, d: Set<string>) => m.kind !== 'place' || d.has(m.id) || (!!m.ref && d.has(m.ref));
-  function refreshMarkers() { const d = discovered(); mk = missions.markers().map(m => ({ m, found: isFound(m, d) || (m.kind === 'place' && d.has(m.id.slice(6))) })); }
+  function refreshMarkers() {
+    const d = discovered(); mk = missions.markers().map(m => ({ m, found: isFound(m, d) || (m.kind === 'place' && d.has(m.id.slice(6))) }));
+    // the respray shops round the player
+    for (const s of world.shopsNear?.(lastP.x, lastP.z, 3200) ?? []) mk.push({ m: { id: `shop:${Math.round(s.x)},${Math.round(s.z)}`, kind: 'shop', x: s.x, z: s.z, r: 5, color: 0xff3a8a, label: 'Respray' }, found: true });
+  }
   const hinted = new Set<string>();
   function hint(id: string, text: string, icon: string) { const k = 'shiftlands.ui.hint.' + id; if (hinted.has(id) || lsGet(k)) return; hinted.add(id); lsSet(k, '1'); toast(icon, text, '', '', 5000); }
   function refreshPlace(p: PlayerState) {
@@ -690,6 +696,10 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
         if (m.found && (kind === 'town' || kind === 'dock' || kind === 'airstrip')) {
           const b = h('button', 'hot') as HTMLButtonElement; b.innerHTML = svg('locate') + 'Travel here'; b.onclick = () => { const wanted = !!world.police?.state.stars; if (!wanted) actions.travel(m.m.x, m.m.z); actions.pause(false); ui.show('play'); if (wanted) toast('bolt', 'Not while wanted', 'Lose the police first', 'wnt', 3200); }; row.append(b); setTimeout(() => b.focus({ preventScroll: true }), 0);
         } else row.append(h('span', 'lbl', `${distText(Math.hypot(m.m.x - lastP.x, m.m.z - lastP.z))} away`));
+      } else if (m.m.kind === 'shop') {
+        ic.innerHTML = svg('gear'); k.textContent = 'Respray'; t.textContent = 'Respray shop';
+        brief.textContent = 'Drive onto the forecourt slowly. Wanted: if the police cannot see you, they lose you, for cash. It mends punctured tyres too.';
+        row.append(h('span', 'lbl', `${distText(Math.hypot(m.m.x - lastP.x, m.m.z - lastP.z))} away`));
       } else { ic.innerHTML = svg('race'); k.textContent = 'Objective'; t.textContent = m.m.label ?? 'Checkpoint'; brief.textContent = ''; }
       appear(card, 10, 0);
     }
@@ -774,6 +784,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
       if (s === 'pause') ($(screens.pause.el, '.menu button') as HTMLElement).focus({ preventScroll: true });
     },
     update(dt: number, p: PlayerState, fps: number) { if (screen === 'play') updatePlay(dt, p, fps); else lastP = p; },
+    notice(icon: string, title: string, sub = '', kind: '' | 'wnt' | 'dmg' = '') { toast(icon, title, sub, kind, 3600); if (kind === 'dmg' && !reduced) { cashEl.classList.remove('dn'); void cashEl.offsetWidth; cashEl.classList.add('dn'); } },
     charged(cost: number, wreck: boolean) {
       if (!(cost > 0)) return;
       toast('gear', `${wreck ? 'Repairs' : 'Damage'} −${money(cost)}`, wreck ? 'Wrecked: the rebuild is not free' : 'That was a hard knock', 'dmg', 2600);

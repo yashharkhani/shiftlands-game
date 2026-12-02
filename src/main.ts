@@ -125,6 +125,8 @@ function nearSolids() {
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
 // what the vehicle can knock about: the patrol cars and the traffic (stable arrays: their `on` says who is out)
 const allMovers = [...(world.police?.movers ?? []), ...(world.traffic?.movers ?? [])];
+/** the respray shop the vehicle is on: when it was last looked for, and whether its notice has been given */
+const shop = { t: 0, said: false };
 const crash = new Crash(sim, fleet, {
   ground: { heightAt: (x, z) => world.heightAt(x, z), surfaceAt: (x, z) => surface(x, z), depthAt: (x, z) => world.depthAt(x, z), WATER: world.WATER, floorAt: world.floorAt ? (x, z, y) => world.floorAt!(x, z, y) : undefined },
   solids, movers: allMovers, fx: { sparks, dust, spray }, steep: 1.25, // 1.25: the gradient that already stopped wheels here before crashes existed
@@ -156,10 +158,13 @@ world.crowd?.on(e => { if (e.type === 'hit') { audio.hit?.(Math.min(0.5, 0.08 + 
  *  hard; a wreck the rebuild, $40 just past what the vehicle can take up to $215 for the worst (by crash.sev). */
 function chargeCrash(k: number, tier: Tier) {
   if (!st.playing || (tier !== 'crash' && tier !== 'wreck')) return;
+  if (tier === 'wreck') sim.flat = 0; // (the rebuild puts it together with whole tyres)
   const bill = tier === 'wreck' ? 40 + 110 * crash.sev : 10 + 15 * clamp((k - 0.45) / 0.55, 0, 1);
   const cost = Math.min(profile().cash, Math.round(bill / 5) * 5);
   if (cost > 0) { store.patch({ cash: profile().cash - cost }); ui.charged?.(cost, tier === 'wreck'); }
 }
+// a spike strip: punctured tyres (until a respray shop, or a rebuild)
+world.police?.on(e => { if (e.type === 'spiked') sim.flat = 1; });
 // busted: a fine, a moment to take it in, then back on a road near by with the chase called off
 const bust = { t: 0, fine: 0 };
 world.police?.on(e => {
@@ -308,6 +313,23 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  // a respray shop: onto its forecourt slowly, on wheels. Wanted, and they cannot see you: they lose you, for cash.
+  // Punctured tyres are mended either way
+  if (live && (shop.t -= dtReal) <= 0 && world.shopsNear && (sim.form === 'car' || sim.form === 'bike') && !busy) {
+    shop.t = 0.25;
+    const ps = world.police?.state, stars = ps?.stars ?? 0, at = world.shopsNear(sim.pos.x, sim.pos.z, 25).find(s => Math.abs(sim.pos.x - s.x) < 4.2 && Math.abs(sim.pos.z - s.z) < 5.5);
+    if (!at) shop.said = false;
+    else if (Math.abs(sim.speed) < 7 && (stars > 0 || sim.flat > 0)) {
+      if (stars > 0 && ps!.seen) { if (!shop.said) { shop.said = true; ui.notice?.('bolt', 'They can see you', 'Lose the police first, then come back', 'wnt'); } }
+      else {
+        const cost = Math.min(profile().cash, stars > 0 ? 100 + 60 * stars : 40);
+        if (cost > 0) store.patch({ cash: profile().cash - cost });
+        if (stars > 0) world.police!.lose();
+        sim.flat = 0; shop.t = 5; shop.said = true; audio.ui('buy');
+        ui.notice?.('gear', stars > 0 ? `Resprayed \u2212${'$' + cost}` : `New tyres \u2212${'$' + cost}`, stars > 0 ? 'The police have lost you' : 'Good as new', 'dmg');
+      }
+    }
+  }
   if (bust.t > 0 && live && (bust.t -= dtReal) <= 0) { world.police?.clear(); const h = world.nearestRoad(sim.pos.x, sim.pos.z); placeAt(h.x, h.z, h.yaw, sim.land); }
 
   fleet.place(sim.pos, sim.pitch, sim.yaw, sim.roll); fleet.animate({ sim, t: frame.time, throttle: inp.throttle }); fleet.show(sim.form, sim.to, sim.p);
@@ -377,6 +399,11 @@ function tick(dtReal: number) {
         T3.set((Math.random() - 0.5) * 7, Math.random() * 4, (Math.random() - 0.5) * 7).addScaledVector(fwd, sim.speed * 0.9);
         sparks.emit(T2, T3, { size: 0.06, grow: -0.05, life: 0.35 + Math.random() * 0.45, alpha: 1, color: [3, 1.1, 0.3], drag: 1.2 });
       }
+    }
+    // punctured tyres: sparks from the rims
+    if (sim.flat > 0 && sim.grounded && Math.abs(sim.speed) > 4 && !busy && !crash.wrecked) for (const w of fleet.crafts[sim.form].rear) if (Math.random() < dt * 26) {
+      w.getWorldPosition(T2); T2.y -= 0.25; T3.copy(fwd).multiplyScalar(-sim.speed * 0.4); T3.x += (Math.random() - 0.5) * 3; T3.y = Math.random() * 2.5; T3.z += (Math.random() - 0.5) * 3;
+      sparks.emit(T2, T3, { size: 0.05, grow: -0.04, life: 0.25 + Math.random() * 0.3, alpha: 1, color: [3, 1.4, 0.4], drag: 1.6 });
     }
     dust.update(dt); sparks.update(dt); spray.update(dt);
   }

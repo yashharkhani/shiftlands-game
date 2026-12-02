@@ -132,7 +132,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
   };
   // (?nocrowd: without people, to measure what they cost)
   const crowd = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nocrowd') ? undefined : createCrowd(group, L, { low, solid: solidAt });
-  const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r) });
+  const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r), lights: () => mood.cur.lights });
   // (?notraffic: without the cars on the streets, to measure what they cost)
   const traffic = typeof location !== 'undefined' && new URLSearchParams(location.search).has('notraffic') ? undefined
     : createTraffic(group, L, { low, police, lights: () => mood.cur.lights, people: crowd ? () => (crowd as unknown as { people: never[] }).people : undefined });
@@ -164,6 +164,11 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
     crowd, police, traffic, route: createRouter(L).route,
+    shopsNear(x: number, z: number, r: number) {
+      const out: Array<{ x: number; z: number }> = [];
+      for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) { const s = L.shopAt(ci, cj); if (s && Math.hypot(s.x - x, s.z - z) < r) out.push(s); }
+      return out;
+    },
   };
   void time;
   Object.defineProperty(world, 'stats', { value: stats, enumerable: false });

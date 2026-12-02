@@ -5,7 +5,7 @@
 // sight of one, or let a helicopter sit on your tail long enough, and you are busted. Stay out of their sight long
 // enough and they give up. Everything is made round the player and dropped when the chase is over.
 import * as THREE from 'three/webgpu';
-import { time } from 'three/tsl';
+import { time, uv, float, vec3, length, smoothstep, uniform } from 'three/tsl';
 import { G, HW, WATER, Cell, newAxis, type City, type Roads } from './layout';
 import { carGeometry, carMaterial } from './props-geo';
 import { CAR_TYPES } from './car-shapes';
@@ -41,6 +41,8 @@ const blank = (kind: Kind, slot: number): Unit => ({ on: false, kind, slot, x: 0
 
 export interface PoliceOpts {
   low: boolean;
+  /** how dark it is, 0 (day) to 1: the helicopter's searchlight */
+  lights?(): number;
   /** something solid at a point below this height */
   solid(x: number, z: number, y: number): boolean;
   /** the highest thing within r of a point */
@@ -56,17 +58,39 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
   // ---------------------------------------------------------------- what is drawn
   const cars = Array.from({ length: CAP.car }, (_, i) => blank('car', i)), helis = Array.from({ length: CAP.heli }, (_, i) => blank('heli', i)), boats = Array.from({ length: CAP.boat }, (_, i) => blank('boat', i));
   const units = [...cars, ...helis, ...boats];
-  const carGeo = carGeometry(true), cP = new Float32Array(CAP.car * 4), cM = new Float32Array(CAP.car * 4);
+  // a roadblock (three stars and up): up to four patrol cars parked across the road ahead of the player, out of sight, and
+  // from four stars a spike strip before it; whoever drives over the strip has punctured tyres (the game slows them)
+  const RB = 4, blockCars = Array.from({ length: RB }, (_, i) => blank('car', i));
+  const allCars = [...cars, ...blockCars], NC = allCars.length;
+  const rb = { on: false, x: 0, z: 0, life: 0, cool: 0 };
+  interface Spike { on: boolean; x0: number; z0: number; x1: number; z1: number; hit: boolean; mesh: THREE.Mesh }
+  const carGeo = carGeometry(true), cP = new Float32Array(NC * 4), cM = new Float32Array(NC * 4);
   const cPa = new THREE.InstancedBufferAttribute(cP, 4), cMa = new THREE.InstancedBufferAttribute(cM, 4);
   cPa.setUsage(THREE.DynamicDrawUsage); cMa.setUsage(THREE.DynamicDrawUsage); carGeo.setAttribute('cP', cPa); carGeo.setAttribute('cM', cMa); carGeo.instanceCount = 0;
   const carMesh = new THREE.Mesh(carGeo, carMaterial({ hi: true })); carMesh.frustumCulled = false; carMesh.castShadow = true; carMesh.receiveShadow = true; carMesh.name = 'police cars';
-  const barGeo = lightBarGeometry(), lP = new Float32Array(CAP.car * 4), lF = new Float32Array(CAP.car * 4);
+  const barGeo = lightBarGeometry(), lP = new Float32Array(NC * 4), lF = new Float32Array(NC * 4);
   const lPa = new THREE.InstancedBufferAttribute(lP, 4), lFa = new THREE.InstancedBufferAttribute(lF, 4);
   lPa.setUsage(THREE.DynamicDrawUsage); lFa.setUsage(THREE.DynamicDrawUsage); barGeo.setAttribute('lP', lPa); barGeo.setAttribute('lF', lFa); barGeo.instanceCount = 0;
   const barMesh = new THREE.Mesh(barGeo, lightBarMaterial()); barMesh.frustumCulled = false; barMesh.name = 'police light bars';
   const heliM = helis.map(() => buildHeli()), boatM = boats.map(() => buildBoat());
   for (const m of [...heliM, ...boatM]) { m.group.visible = false; group.add(m.group); }
   group.add(carMesh, barMesh);
+  // the spike strips: a long low bar in yellow and black stripes
+  const stripeTex = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 8; const g = c.getContext('2d')!; for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#141414' : '#f2c21a'; g.fillRect(i * 8, 0, 8, 8); } const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const spikes: Spike[] = Array.from({ length: 2 }, () => {
+    const mat = new THREE.MeshStandardMaterial({ map: stripeTex.clone(), roughness: 0.6, metalness: 0.3 }); (mat.map as THREE.Texture).needsUpdate = true;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 0.07, 0.5), mat); mesh.visible = false; mesh.name = 'spike strip'; group.add(mesh);
+    return { on: false, x0: 0, z0: 0, x1: 0, z1: 0, hit: false, mesh };
+  });
+  // the helicopters' searchlights after dusk: a pale cone down to the player and a pool of light where it lands
+  const dark = uniform(0);
+  const beamMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+  beamMat.colorNode = vec3(1, 0.95, 0.82); beamMat.opacityNode = float(0.075).mul(uv().y.mul(0.75).add(0.25)).mul(dark);
+  const poolMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  poolMat.colorNode = vec3(1, 0.96, 0.85); poolMat.opacityNode = float(1).sub(smoothstep(float(0.35), float(1), length(uv().sub(0.5)).mul(2))).mul(0.5).mul(dark);
+  const beamGeo = new THREE.CylinderGeometry(0.05, 1, 1, 24, 1, true).translate(0, -0.5, 0), poolGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
+  const beams = helis.map(() => { const b = new THREE.Mesh(beamGeo, beamMat), q = new THREE.Mesh(poolGeo, poolMat); b.frustumCulled = q.frustumCulled = false; b.visible = q.visible = false; b.renderOrder = q.renderOrder = 6; group.add(b, q); return { b, q }; });
+  const UPN = new THREE.Vector3(0, -1, 0), V1 = new THREE.Vector3();
   const glowLayer = createGlowLayer(group, 64), halos = new Glows(64);
   let ax = 0, az = 0;
 
@@ -110,6 +134,36 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
     u.dir = ((ns ? pz - u.z : px - u.x) >= 0) ? 1 : -1; u.chase = false;
     toJunction(u);
   }
+
+  /** a roadblock across the player's road beyond the next junction at least 150 m ahead (and a spike strip before it
+   *  from four stars); nothing if that road ends, is under water, or the player is not on a road */
+  function makeRoadblock(p: PlayerState) {
+    const h = L.nearestRoad(p.x, p.z); if (h.dist > 10) return false;
+    const ns = Math.abs(Math.sin(h.yaw)) < 0.5, A = L.axis((ns ? h.x : h.z) + 0.01, ns ? SX : SZ, AX), line = A.line, cls = L.clsOf(A, ns ? L.PHX : L.PHZ);
+    const dir = (ns ? Math.cos(p.yaw) : Math.sin(p.yaw)) >= 0 ? 1 : -1, along = ns ? p.z : p.x;
+    const j = nextLine(along + dir * 150, dir, ns), jc = lineCls(j, ns), a = j + dir * (HW[jc] + 14);
+    for (const q of [a, a - dir * 18]) { if (!roadAt(ns, line, q)) return false; }
+    // across the road: two cars on a street, three on an avenue, four on a highway (clear of the viaduct's pillars)
+    const hw = HW[cls], acr = cls === 0 ? [-2.9, 2.9] : cls === 1 ? [-6.4, 0, 6.4] : [-10.2, -3.7, 3.7, 10.2];
+    blockCars.forEach((u, k) => {
+      if (k >= acr.length) { u.on = false; return; }
+      const c = acr[k] + (Math.random() - 0.5) * 0.6, x = ns ? line + c : a + (Math.random() - 0.5) * 1.2, z = ns ? a + (Math.random() - 0.5) * 1.2 : line + c;
+      Object.assign(u, { on: true, x, z, y: L.height(x, z), yaw: (ns ? Math.PI / 2 : 0) + (Math.random() - 0.5) * 0.5, speed: 0, kx: 0, kz: 0, ks: 0, leave: false, life: 0 });
+    });
+    rb.on = true; rb.x = ns ? line : a; rb.z = ns ? a : line; rb.life = 0;
+    for (const sp of spikes) { sp.on = false; sp.mesh.visible = false; }
+    if (state.stars >= 4) { // a spike strip 16 m before it, all across the road
+      const sp = spikes[0], sa = a - dir * 16, w = hw * 2 - 1;
+      sp.on = true; sp.hit = false;
+      if (ns) { sp.x0 = line - w / 2; sp.x1 = line + w / 2; sp.z0 = sa - 0.3; sp.z1 = sa + 0.3; } else { sp.x0 = sa - 0.3; sp.x1 = sa + 0.3; sp.z0 = line - w / 2; sp.z1 = line + w / 2; }
+      const mx = (sp.x0 + sp.x1) / 2, mz = (sp.z0 + sp.z1) / 2;
+      sp.mesh.position.set(mx, L.height(mx, mz) + 0.035, mz); sp.mesh.rotation.set(0, ns ? 0 : Math.PI / 2, 0); sp.mesh.scale.set(w, 1, 1);
+      ((sp.mesh.material as THREE.MeshStandardMaterial).map as THREE.Texture).repeat.set(w / 1.6, 1); sp.mesh.visible = true;
+    }
+    emit({ type: 'roadblock' });
+    return true;
+  }
+  function clearRoadblock() { rb.on = false; for (const u of blockCars) u.on = false; for (const sp of spikes) { sp.on = false; sp.mesh.visible = false; } }
 
   // ---------------------------------------------------------------- making and moving units
   const cam = new THREE.Vector3(), look = new THREE.Vector3();
@@ -218,7 +272,7 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
   /** someone has seen the player since the crime (until then the escape clock waits: they know where the call came from) */
   let contact = false, sinceCrime = 0;
   // the patrol cars as movers for the crash module: knocked about by the player's vehicle, and a crime to ram
-  const movers: Mover[] = cars.map(u => ({ x: 0, z: 0, yaw: 0, hx: shapeOf(u.slot).t.W / 2, hz: shapeOf(u.slot).t.L / 2, vx: 0, vz: 0, m: 1.7, on: false,
+  const movers: Mover[] = allCars.map(u => ({ x: 0, z: 0, yaw: 0, hx: shapeOf(u.slot).t.W / 2, hz: shapeOf(u.slot).t.L / 2, vx: 0, vz: 0, m: 1.7, on: false,
     hit(dvx: number, dvz: number, spin: number) {
       u.kx += dvx; u.kz += dvz; u.ks += spin;
       // a crime only when the player drove into it: the knock sends it the way the player is going (a patrol car that
@@ -230,6 +284,7 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
   const unitViews = units.map(() => ({ x: 0, z: 0, kind: 'car' as Kind }));
   function clear() {
     for (const u of units) u.on = false;
+    clearRoadblock();
     state.stars = 0; state.seen = false; state.catching = 0; unseen = 0; bust = 0; dispatch = false; contact = false; sinceCrime = 0;
   }
 
@@ -242,6 +297,8 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
     },
     clear,
     movers,
+    /** (a respray shop) they have lost the player: the stars go and the units leave */
+    lose() { state.stars = 0; bust = 0; state.catching = 0; contact = false; unseen = 0; for (const u of units) if (u.on) u.leave = true; },
     on(cb: (e: PoliceEvent) => void) { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
     /** draw one of each, out of sight, so their pipelines are built behind the loading screen */
     warm(on: boolean) { warming = on; },
@@ -255,7 +312,8 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
       if (dt > 0) {
         for (const k of ['car', 'heli', 'boat'] as Kind[]) {
           // units are sent on a crime (or a change of vehicle in front of them); reinforcements only while one sees the player
-          const need = state.stars > 0 && k === medium ? COUNT[k][state.stars] : 0, more = dispatch || state.seen;
+          // (from three stars a helicopter joins a chase on the roads too)
+          const need = state.stars > 0 && k === medium ? COUNT[k][state.stars] : state.stars >= 3 && k === 'heli' && medium === 'car' ? 1 : 0, more = dispatch || state.seen;
           let n = 0;
           for (const u of units) if (u.on && u.kind === k && !u.leave) { if (n >= need) u.leave = true; else n++; }
           if (more) for (const u of units) if (n < need && !u.on && u.kind === k && spawn(u, p)) n++;
@@ -294,6 +352,19 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
         unseen = seen || (!contact && sinceCrime < 45) ? 0 : unseen + dt;
         if (state.stars > 0 && unseen > 8 + 3 * state.stars) { state.stars = 0; for (const u of units) if (u.on) u.leave = true; contact = false; emit({ type: 'escaped' }); }
       }
+      // ---- the roadblock: made ahead of a fast player at three stars and up, dropped once passed or the chase cools
+      if (dt > 0) {
+        rb.cool -= dt;
+        if (!rb.on && state.stars >= 3 && rb.cool <= 0 && medium === 'car' && !p.busy && Math.abs(p.speed) > 8) { if (!makeRoadblock(p)) rb.cool = 3; }
+        if (rb.on) {
+          rb.life += dt;
+          const d = Math.hypot(p.x - rb.x, p.z - rb.z);
+          if ((d > 240 && rb.life > 8 && !inView(rb.x, rb.z)) || rb.life > 80 || state.stars < 3) { clearRoadblock(); rb.cool = 25; }
+          for (const u of blockCars) if (u.on) { const kd = Math.exp(-2.2 * dt); u.x += u.kx * dt; u.z += u.kz * dt; u.yaw = wrap(u.yaw + u.ks * dt); u.kx *= kd; u.kz *= kd; u.ks *= Math.exp(-3 * dt); u.y = L.height(u.x, u.z); }
+          // over the spike strip on wheels: the tyres go (once a strip)
+          for (const sp of spikes) if (sp.on && !sp.hit && !p.busy && (p.form === 'car' || p.form === 'bike') && p.alt < 1 && p.x > sp.x0 - 1.2 && p.x < sp.x1 + 1.2 && p.z > sp.z0 - 1.2 && p.z < sp.z1 + 1.2) { sp.hit = true; emit({ type: 'spiked' }); }
+        }
+      }
       // ---- to the GPU
       if (Math.abs(p.x - ax) > 2048 || Math.abs(p.z - az) > 2048) { ax = Math.round(p.x / 1024) * 1024; az = Math.round(p.z / 1024) * 1024; carMesh.position.set(ax, 0, az); barMesh.position.set(ax, 0, az); }
       const t = (time as unknown as { value: number }).value;
@@ -306,7 +377,7 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
           halos.add(u.x + c * lx + s * z2, u.y + y2, u.z - s * lx + c * z2, red ? 2.2 : 2.6, red ? 0xff2a1a : 0x2a5aff, 1.6, 900);
         }
       };
-      for (const u of cars) {
+      for (const u of allCars) {
         if (!u.on) continue;
         const i = nc++, c = Math.cos(u.yaw), s = Math.sin(u.yaw);
         cP[i * 4] = u.x - ax; cP[i * 4 + 1] = u.y; cP[i * 4 + 2] = u.z - az; cP[i * 4 + 3] = u.yaw;
@@ -336,7 +407,16 @@ export function createPolice(group: THREE.Group, L: City, o: PoliceOpts): Police
       if (warming && halos.n === 0) halos.add(cam.x, -1e4, cam.z, 1, 0, 0, 1);
       if (halos.n || hadHalos) { glowLayer.set(0, halos.n ? halos : null); hadHalos = halos.n > 0; }
       // ---- the patrol cars are solid to the player (movers); what the map and the HUD show
-      cars.forEach((u, i) => { const m = movers[i]; m.on = u.on; m.x = u.x; m.z = u.z; m.yaw = u.yaw; m.vx = Math.sin(u.yaw) * u.speed + u.kx; m.vz = Math.cos(u.yaw) * u.speed + u.kz; });
+      allCars.forEach((u, i) => { const m = movers[i]; m.on = u.on; m.x = u.x; m.z = u.z; m.yaw = u.yaw; m.vx = Math.sin(u.yaw) * u.speed + u.kx; m.vz = Math.cos(u.yaw) * u.speed + u.kz; });
+      // the searchlights: after dusk, from each helicopter in the chase down to the player (wandering a little)
+      const dk = clamp(o.lights?.() ?? 0, 0, 1); dark.value = dk;
+      helis.forEach((u, i) => {
+        const B = beams[i], show = u.on && !u.leave && dk > 0.15; B.b.visible = B.q.visible = show || warming; if (!show) { if (warming) { B.b.position.set(cam.x, -1e4, cam.z); B.q.position.set(cam.x, -1e4, cam.z); } return; }
+        const tx = p.x + Math.sin(t * 0.7 + u.phase) * 2.5, tz = p.z + Math.cos(t * 0.53 + u.phase) * 2.5, ty = p.y + 0.15, sx = u.x, sy = u.y - 1.3, sz = u.z;
+        V1.set(tx - sx, ty - sy, tz - sz); const len = V1.length(); V1.divideScalar(len || 1);
+        B.b.position.set(sx, sy, sz); B.b.quaternion.setFromUnitVectors(UPN, V1); B.b.scale.set(6.5, len, 6.5);
+        B.q.position.set(tx, ty, tz); B.q.scale.setScalar(7.5);
+      });
       let nu = 0; state.units.length = 0;
       for (const u of units) if (u.on && !u.leave) { const v = unitViews[nu++]; v.x = u.x; v.z = u.z; v.kind = u.kind; state.units.push(v); }
       void near;

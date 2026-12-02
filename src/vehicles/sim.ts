@@ -24,6 +24,8 @@ const toward = (v: number, t: number, d: number) => v < t ? Math.min(t, v + d) :
 export class Sim {
   pos = new THREE.Vector3(); yaw = 0; pitch = 0; roll = 0; speed = 0; vy = 0; grounded = true;
   steer = 0; wheelSpin = 0; latG = 0; accel = 0; alt = 0; onRoad = true; landed = 0; boost = 0;
+  /** punctured tyres (a police spike strip), 0..1: slower, a wobble in the steering; mended at a respray shop or by a rebuild */
+  flat = 0; private wob = 0;
   susp = [0, 0, 0, 0];
   /** what it is, what it is becoming, how far along; next is a change queued behind the one under way. hold freezes it (stills, tests) */
   form: Form = 'car'; to: Form = 'car'; p = 0; next: Form | null = null; land: 'car' | 'bike' = 'car'; hold = false;
@@ -85,7 +87,9 @@ export class Sim {
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     // a hard knock takes the controls away for a moment
     this.justLanded = false;
-    const ctl = 1 - this.stun, thr = inp.throttle * ctl, str = inp.steer * ctl;
+    const ctl = 1 - this.stun, thr = inp.throttle * ctl;
+    this.wob += dt * 11;
+    const str = inp.steer * ctl + (this.flat > 0 && this.grounded ? Math.sin(this.wob) * 0.09 * this.flat * Math.min(1, Math.abs(this.speed) / 8) : 0);
 
     // ---------------- water: pick the surface form, work out how the hull sits
     this.depth = depthAt(this.pos.x, this.pos.z);
@@ -107,7 +111,7 @@ export class Sim {
     // ---------------- longitudinal
     if (fly < 1 && this.grounded && this.dir === 0) {
       // a car in the water wades slowly; a boat on the beach drags its hull
-      const tn = this.tn, vmax = (wet ? lerp(18, 72, b) : (this.onRoad ? 96 + 6 * kb : 62) * (1 - 0.7 * b)) * tn.speed;
+      const tn = this.tn, vmax = (wet ? lerp(18, 72, b) : (this.onRoad ? 96 + 6 * kb : 62) * (1 - 0.7 * b)) * tn.speed * (1 - 0.5 * this.flat * (1 - b));
       let a = 0;
       if (thr > 0) a = thr * (wet ? lerp(12, 15, b) : 17 + 5 * kb) * tn.accel * Math.max(0, 1 - this.speed / vmax) * (inp.boost ? 1.5 : 1);
       else if (thr < 0) a = (this.speed > 0.5 ? (wet ? -16 : -34) : -9 * Math.max(0, 1 + this.speed / 14)) * ctl;

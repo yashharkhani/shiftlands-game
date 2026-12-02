@@ -104,6 +104,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     f[o + 4] = ns ? 1 : 0; f[o + 5] = a0; f[o + 6] = a1; f[o + 7] = ya; f[o + 8] = yb;
   }
   let koX = 1e9, koZ = 1e9; // trees keep clear of this point (a landmark in a park)
+  let shopZ = NaN; // the block being built has a respray shop on its west kerb, here along it: nothing stands in front of it
   function tree(lv: number, x: number, z: number, s: number, kind = 0) {
     if ((x - koX) ** 2 + (z - koZ) ** 2 < 55 * 55) return;
     const y = L.height(x, z); if (y < WATER + 0.6) return;
@@ -379,6 +380,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     for (let n = Math.ceil((a0 + 6 - LAMP_SP / 2) / LAMP_SP); ; n++) {
       const a = n * LAMP_SP + LAMP_SP / 2; if (a > a1 - 6) break;
       if (rp && a > rp.lo - 4 && a < rp.hi + 4) continue;
+      if (ns && dir > 0 && Math.abs(a - shopZ) < 10) continue; // (the respray shop's entrance)
       const [px, pz] = at(hw + 0.8, a), [hx, hz] = at(hw - 1.4, a), y = L.height(px, pz);
       if (y < WATER + 0.5) continue;
       box(3, px, y, pz, 0.22, 8, 0.22, K.POLE, 0x3a3d42);
@@ -393,6 +395,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
       for (let n = Math.ceil((a0 + 5) / 16); ; n++) {
         const a = n * 16 + 8; if (a > a1 - 5) break;
         if (Math.abs(((a - LAMP_SP / 2) % LAMP_SP + LAMP_SP) % LAMP_SP) < 5 || rnd() < 0.15) continue;
+        if (ns && dir > 0 && Math.abs(a - shopZ) < 10) continue;
         const [px, pz] = at(hw + SW[cls] * 0.6, a);
         if (palmy && cls > 0) tree(3, px, pz, 0.85 + rnd() * 0.35, 2); else tree(3, px, pz, 0.75 + rnd() * 0.3);
       }
@@ -401,6 +404,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     if (cls < 2) {
       for (let a = a0 + 9; a < a1 - 9; a += 6.3) {
         if (rnd() < 0.66) continue;
+        if (ns && dir > 0 && Math.abs(a - shopZ) < 12) continue;
         const [px, pz] = at(hw - 1.25, a + (rnd() - 0.5) * 0.6), yaw = (ns ? 0 : Math.PI / 2) + (dir > 0 ? Math.PI : 0) + (rnd() - 0.5) * 0.06;
         car(px, pz, yaw);
       }
@@ -505,7 +509,10 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     const cell = L.cellType(ci, cj), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     seedS = L.blockHash(ci * 8 + bi, 0, cj * 8 + bj, 0) | 0;
     // the buildable rectangle: inside the pavements
-    const ix0 = x0 + HW[cw] + SW[cw], ix1 = x1 - HW[ce] - SW[ce], iz0 = z0 + HW[cs] + SW[cs], iz1 = z1 - HW[cn] - SW[cn];
+    const ix0 = x0 + HW[cw] + SW[cw], ix1 = x1 - HW[ce] - SW[ce], iz1 = z1 - HW[cn] - SW[cn];
+    // a respray shop in the cell's south-west block (layout.ts shopAt): the buildings start beyond it
+    const shop = bi === 0 && bj === 0 ? L.shopAt(ci, cj) : null; shopZ = shop ? shop.z : NaN;
+    const iz0 = shop ? Math.max(z0 + HW[cs] + SW[cs], shop.z + 10) : z0 + HW[cs] + SW[cs];
     let zone: number = Zone.MID;
     let farGlows = 0;
     if (cell === Cell.AIR_L || cell === Cell.AIR_R) { zone = Zone.PARK; airport(ci, cj, cell === Cell.AIR_L); farGlows = GL.length; }
@@ -556,6 +563,15 @@ export function makeBlocks(L: City, opts: BlockOpts) {
         }
       }
       farGlows = GL.length;
+      // the respray shop: a garage with its door open to the forecourt, a lit sign over it
+      if (shop) {
+        const y = L.height(shop.x, shop.z), gx = shop.x + 9.5;
+        box(2, gx, y, shop.z, 12, 5.6, 13, K.WAREHOUSE, 0x5f6f7f);
+        box(3, shop.x + 3.44, y, shop.z, 0.14, 4.3, 7.6, K.PLAIN, 0x101113);
+        box(3, shop.x + 3.36, y + 4.5, shop.z, 0.24, 0.95, 7.2, K.SIGN, 0xff3a8a, 1);
+        glow(shop.x + 3.1, y + 4.9, shop.z, 3.2, 0xff3a8a, 1.1, 1200);
+        solidBox(gx, shop.z, 6, 6.5, y + 5.6);
+      }
       // the kerbs on all four sides (only roads that exist get furniture)
       palmy = L.fC(cx, cz) < 0.16 || u24(L.blockHash(ci, 3, cj, 3)) < 0.22;
       kerb(true, x0, z0, z1, 1, cw, cs, cn, zone); kerb(true, x1, z0, z1, -1, ce, cs, cn, zone);

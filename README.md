@@ -640,6 +640,17 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   clear it; it clears itself when reached. Worked out again every 1.5 s, and at once when a target changes or the
   vehicle leaves the way (28 m off); on wheels only (a boat or a jet keeps the straight line). Routes to points 0.5 to
   2.5 km away: 2 to 4 ms each, all on roads, 1.3 to 1.6 times the straight distance.
+- **Stage 3, the police escalate** (`city/police.ts`): from three stars a roadblock goes up across the player's road
+  beyond the next junction at least 150 m ahead (two patrol cars on a street, three on an avenue, four on a highway,
+  lights flashing; ramming them is another crime), and a helicopter joins a chase on the roads, its searchlight on the
+  player after dusk (a pale cone and a pool of light). From four stars a spike strip lies 16 m before the roadblock:
+  over it on wheels, the tyres are punctured (half the top speed, a wobble in the steering, sparks from the rims) until
+  a respray shop or a rebuild. **Respray shops** (`layout.ts shopAt`): about a third of the ordinary and big cells have
+  one in their south-west block, facing the avenue (a garage with a lit pink sign, on both maps); onto its forecourt
+  slowly while the police cannot see you, they lose you ($100 plus $60 a star); punctured tyres are mended there too
+  ($40). Patrol cars still grow from two to six with the stars. Tested: four stars on the spawn's highway, the
+  roadblock and strip went up 200 m ahead; over the strip, punctured; a helicopter with its light came; a respray took
+  $340 and cleared four stars and the tyres.
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
