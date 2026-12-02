@@ -71,6 +71,8 @@ export interface World extends Terrain {
   police?: Police;
   /** (city) the cars driving the streets */
   traffic?: Traffic;
+  /** (city) rival cars in a race */
+  rivals?: Rivals;
   /** (city) the stunt jumps within r of a point: each ramp's lip, which way it launches, and its cell (an id) */
   jumpsNear?(x: number, z: number, r: number): Array<{ x: number; z: number; dx: number; dz: number; id: string }>;
   /** (city) the tokens to collect within r of a point, and their cells (ids) */
@@ -108,6 +110,15 @@ export interface Police {
   /** draw one of each unit out of sight, so the pipelines are built behind the loading screen */
   warm(on: boolean): void;
   on(cb: (e: PoliceEvent) => void): () => void;
+}
+/** rival cars racing the player round a race's gates */
+export interface Rivals {
+  readonly movers: Mover[];
+  /** the race in progress: how many race (the player too), the player's place now, rivals over the line so far, where they are */
+  readonly state: { on: boolean; total: number; place: number; finished: number; units: Array<{ x: number; z: number }> };
+  start(gates: Array<{ x: number; z: number }>, x: number, z: number, yaw: number): void;
+  stop(): void;
+  update(dt: number, p: PlayerState): void;
 }
 /** the cars driving the streets round the player */
 export interface Traffic {

@@ -671,6 +671,13 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   hard landing that ends a stunt is not billed. Tokens: a spinning gold piece on a pavement corner in about half the
   cells; through one, $25, and every tenth $250 more (saved). Tested: a ramp at 129 km/h with boost, 7 m up, landed
   91 m out, paid $605; a token collected.
+- **Stage 7, races against rivals** (`city/rivals.ts`): a race taken on wheels has three rival cars (racing colours)
+  lined up beside and behind the player. They race the gates by road (the GPS's way from gate to gate): each moves
+  along that way at its own pace, drawn on it smoothed through the corners and on the right of its centre line,
+  slowing for corners (how far the way turns ahead), slowing behind traffic, the player and each other and swinging
+  out to pass, a little faster when well behind the player and slower when well ahead. They can be knocked about. The
+  mission panel shows the player's place; first over the line pays half the reward again. Tested: in 15 s the rivals
+  were 30 to 170 m along a 922 m course; taking the gates first, 1st place and the bonus ($110 + $55).
 
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),

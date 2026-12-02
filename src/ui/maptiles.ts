@@ -193,7 +193,7 @@ export class Minimap {
     if (css === this.css && dpr === this.dpr && this.cv.width === px) return;
     this.css = css; this.dpr = dpr; this.cv.width = this.cv.height = px;
   }
-  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean, police?: ReadonlyArray<{ x: number; z: number; kind: string }>, routes: MapRoute[] = [], pin: { x: number; z: number } | null = null) {
+  draw(dt: number, p: PlayerState, markers: MapMarker[], reduced: boolean, police?: ReadonlyArray<{ x: number; z: number; kind: string }>, routes: MapRoute[] = [], pin: { x: number; z: number } | null = null, rivals?: ReadonlyArray<{ x: number; z: number }>) {
     const ctx = this.ctx, S = this.css, R = S / 2, dpr = this.dpr, q = this.q;
     // zoom out with speed, further in the air
     const target = 2.6 + Math.min(Math.abs(p.speed), 90) * 0.045 + (p.alt > 12 ? Math.min(p.alt, 300) * 0.012 + 1 : 0);
@@ -232,6 +232,8 @@ export class Minimap {
       ctx.beginPath(); ctx.arc(R + x, R + y, u.kind === 'heli' ? 5.5 : 4.5, 0, 6.2832); ctx.fillStyle = red ? '#ff3b30' : '#3b6bff'; ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,246,234,.9)'; ctx.stroke();
     }
+    // the rivals in a race: yellow dots, held on the rim when further off
+    if (rivals) for (const u of rivals) { proj(u.x, u.z); let x = q[0], y = q[1]; const d = Math.hypot(x, y), lim = R - 7; if (d > lim) { x *= lim / d; y *= lim / d; } ctx.beginPath(); ctx.arc(R + x, R + y, 4.5, 0, 6.2832); ctx.fillStyle = '#ffc21a'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(26,12,4,.85)'; ctx.stroke(); }
     drawArrow(ctx, R, R, 0, S < 170 ? 8 : 10);
     ctx.restore();
     // north tick on the rim

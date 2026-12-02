@@ -337,7 +337,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
   <div class="hud glass" id="h-mission" style="display:none"><div class="k"><span class="mi"></span><span class="lbl mk"></span></div><div class="t"></div><div class="o"></div>
     <div class="hb"><i></i></div>
     <div class="cg"><span class="cgk"></span><span class="cgl"></span><div class="cgb"><i></i></div><b class="cgv"></b></div>
-    <div class="r"><div class="num clock"></div><div class="cp"><div class="lbl">Checkpoints</div><div class="num cpn" style="font-size:22px"></div><div class="pips"></div></div></div></div>
+    <div class="r"><div class="num clock"></div><div class="rp" style="display:none"><div class="lbl">Place</div><div class="num rpn" style="font-size:22px"></div></div><div class="cp"><div class="lbl">Checkpoints</div><div class="num cpn" style="font-size:22px"></div><div class="pips"></div></div></div></div>
   <div class="hud glass" id="h-offer" style="display:none"><div class="k"><span class="mi"></span><span class="lbl mk"></span><span class="sty"></span></div>
     <div class="who"></div><div class="t"></div><p class="mem"></p><p class="brief"></p><p class="how"></p><div class="chips"></div>
     <div class="meta"><div><span>Vehicle</span><b class="mf"></b></div><div><span>Length</span><b class="ml"></b></div><div><span>Reward</span><b class="mr"></b></div><div><span>Clock</span><b class="mt"></b></div></div>
@@ -571,6 +571,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
       const hd = a.hold; setShown(hm.hb, hd !== undefined && hd > 0); if (hd !== undefined) { const w = Math.round(hd * 100); const ha = hm.hbi as El & { _w?: number }; if (ha._w !== w) { ha._w = w; hm.hbi.style.width = w + '%'; } }
       const timed = isFinite(a.left); setText(hm.clock, fmtClock(timed ? a.left : a.elapsed)); setCls(hm.clock, 'low', timed && a.left < 10); setCls(hm.clock, 'free', !timed);
       setShown($(hMission, '.cp'), a.total > 0); setText(hm.cpn, `${a.done} / ${a.total}`);
+      { const rs = world.rivals?.state; setShown($(hMission, '.rp'), !!rs?.on); if (rs?.on) setText($(hMission, '.rpn'), `${rs.place} / ${rs.total}`); }
       if (pipTotal !== a.total || pipDone !== a.done) { if (pipTotal !== a.total) hm.pips.replaceChildren(...Array.from({ length: Math.min(a.total, 24) }, () => document.createElement('i'))); pipTotal = a.total; pipDone = a.done; Array.from(hm.pips.children).forEach((c, i) => c.classList.toggle('d', i < a.done)); }
     } else {
       shownMissionId = ''; setShown(hMission, false);
@@ -592,7 +593,7 @@ export function createUI(root: HTMLElement, deps: UIDeps): UI {
     mkT += dt; if (mkT > 0.25) { mkT = 0; refreshMarkers(); }
     plT += dt; if (plT > 0.5) { plT = 0; refreshPlace(p); }
     updateNav(dt, p);
-    mini.draw(dt, p, mk, reduced, stars > 0 ? ps!.units : undefined, nav.routes, nav.wp);
+    mini.draw(dt, p, mk, reduced, stars > 0 ? ps!.units : undefined, nav.routes, nav.wp, world.rivals?.state.on ? world.rivals.state.units : undefined);
     ob.tick(p);
   }
 

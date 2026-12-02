@@ -58,6 +58,8 @@ export interface TrafficOpts {
   police?: { movers: readonly Mover[]; state: { stars: number } };
   /** how dark it is, 0 (day) to 1: the headlights */
   lights(): number;
+  /** other cars to keep behind (racing rivals) */
+  extra?: readonly Mover[];
 }
 
 export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traffic {
@@ -217,6 +219,7 @@ export function createTraffic(group: THREE.Group, L: City, o: TrafficOpts): Traf
       // a patrol car in a chase coming up behind: pull over to the kerb and let it by
       if (stars > 0) { const dx = m.x - c.x, dz = m.z - c.z, al = dx * fx + dz * fz, lt = dx * fz - dz * fx; if (al < 0 && al > -40 && Math.abs(lt) < 4.5) c.pull = Math.min(1, c.pull + dt * 1.5); }
     }
+    if (o.extra) for (const m of o.extra) if (m.on && Math.abs(m.x - c.x) < 44 && Math.abs(m.z - c.z) < 44) ahead(m.x, m.z, m.vx, m.vz, m.hz);
     if (pOn && Math.abs(px - c.x) < 44 && Math.abs(pz - c.z) < 44) ahead(px, pz, pvx, pvz, 2.4, true);
     // held up: after a moment swing out and pass (back in once clear)
     c.blockT = blocked ? c.blockT + dt : Math.max(0, c.blockT - dt * 2);

@@ -109,6 +109,22 @@ const audio = createAudio();
 audio.setEnabled(profile().settings.sound !== false);
 store.onChange(p => audio.setEnabled(p.settings.sound !== false));
 missions.on(e => audio.event(e));
+// a race on wheels has rivals: they line up beside the player and race the gates by road; the place at the finish, and
+// first place pays half as much again
+missions.on(e => {
+  const R = world.rivals; if (!R) return;
+  if (e.type === 'started' && e.mission.kind === 'race' && (sim.form === 'car' || sim.form === 'bike')) {
+    const gates = missions.markers().filter(m => m.id.startsWith(e.mission.id + '#')).sort((a, b) => +a.id.split('#')[1] - +b.id.split('#')[1]).map(m => ({ x: m.x, z: m.z }));
+    if (gates.length) R.start(gates, sim.pos.x, sim.pos.z, sim.yaw);
+  } else if ((e.type === 'completed' || e.type === 'failed') && R.state.on) {
+    const place = R.state.place, total = R.state.total; R.stop();
+    if (e.type === 'completed') {
+      const nth = ['1st', '2nd', '3rd', '4th'][place - 1] ?? `${place}th`;
+      if (place === 1) { const bonus = Math.round(e.active.mission.reward.cash * 0.5 / 5) * 5; store.earn(bonus, 30); ui.notice?.('race', `1st place!`, `+$${bonus} for beating ${total - 1} rivals`, ''); }
+      else ui.notice?.('race', `Finished ${nth} of ${total}`, 'Win it for a bonus', '');
+    }
+  }
+});
 for (const t of ['keydown', 'pointerdown'] as const) addEventListener(t, () => audio.resume(), { capture: true });
 
 // ---------------- crashes (src/vehicles/crash.ts): knocks, spins, and wrecks that come apart and rebuild
@@ -124,7 +140,7 @@ function nearSolids() {
 /** no solid within `r` of a point (where to put a rebuilt boat) */
 const clear = (x: number, z: number, r: number) => solids.every(c => (c.hx ? Math.abs(c.x - x) > c.hx + r || Math.abs(c.z - z) > c.hz! + r : Math.hypot(c.x - x, c.z - z) > c.r + r));
 // what the vehicle can knock about: the patrol cars and the traffic (stable arrays: their `on` says who is out)
-const allMovers = [...(world.police?.movers ?? []), ...(world.traffic?.movers ?? [])];
+const allMovers = [...(world.police?.movers ?? []), ...(world.traffic?.movers ?? []), ...(world.rivals?.movers ?? [])];
 /** a stunt jump under way: off the lip of `j` (fast, along it), how long in the air, how high; time runs slow meanwhile */
 const stunt = { on: false, j: null as null | { x: number; z: number; dx: number; dz: number; id: string }, t: 0, top: 0, scale: 1, cool: 0 };
 /** the tokens to collect: a spinning gold piece each, the ones within 320 m (looked up again every half second) */
@@ -377,6 +393,8 @@ function tick(dtReal: number) {
   // the police: the chase moves with the game; after a bust, back on a road and the chase is over
   world.police?.update(live ? dt : 0, player, { wrecked: crash.wrecked, camera });
   world.traffic?.update(live ? dt : 0, player, { camera });
+  if (world.rivals?.state.on && !missions.active) world.rivals.stop();
+  world.rivals?.update(live ? dt : 0, player);
   // ---- stunt jumps: off a ramp's lip fast and along it starts one (slow motion while it flies); on landing, how far.
   // The first landing of each past 20 m pays: $150 and $5 a metre
   if (live && world.jumpsNear && (sim.form === 'car' || sim.form === 'bike') && !busy) {

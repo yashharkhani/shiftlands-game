@@ -21,6 +21,7 @@ import { createCrowd } from './crowd';
 import { createPolice } from './police';
 import { createTraffic } from './traffic';
 import { createRouter } from './route';
+import { createRivals } from './rivals';
 
 const BUDGET = { stream: 0.4, backlog: 1.5, catchUp: 2.0 };
 
@@ -133,9 +134,13 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
   // (?nocrowd: without people, to measure what they cost)
   const crowd = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nocrowd') ? undefined : createCrowd(group, L, { low, solid: solidAt });
   const police = createPolice(group, L, { low, solid: solidAt, topAt: (x, z, r) => topAt(x, z, r), lights: () => mood.cur.lights });
+  const router = createRouter(L);
+  // eslint-disable-next-line prefer-const
+  let traffic: ReturnType<typeof createTraffic> | undefined;
+  const rivals = createRivals(group, { route: router.route, height: L.height, traffic: () => traffic?.movers ?? [] });
   // (?notraffic: without the cars on the streets, to measure what they cost)
-  const traffic = typeof location !== 'undefined' && new URLSearchParams(location.search).has('notraffic') ? undefined
-    : createTraffic(group, L, { low, police, lights: () => mood.cur.lights, people: crowd ? () => (crowd as unknown as { people: never[] }).people : undefined });
+  traffic = typeof location !== 'undefined' && new URLSearchParams(location.search).has('notraffic') ? undefined
+    : createTraffic(group, L, { low, police, lights: () => mood.cur.lights, people: crowd ? () => (crowd as unknown as { people: never[] }).people : undefined, extra: rivals.movers });
 
   let time = 0, warmed = false;
   const stats = { skip: 0, frames: 0, props: 0, places: 0, sites: 0, all: 0, maxProps: 0, maxPlaces: 0, maxSites: 0 };
@@ -163,7 +168,7 @@ export function createWorld(scene: THREE.Scene, opts: WorldOptions): World {
     },
     bakeEnv: (r, sc) => ground.bakeEnv(r, sc),
     spawn: () => places.spawn(),
-    crowd, police, traffic, route: createRouter(L).route,
+    crowd, police, traffic, rivals, route: router.route,
     jumpsNear(x: number, z: number, r: number) {
       const out: Array<{ x: number; z: number; dx: number; dz: number; id: string }> = [];
       for (let ci = Math.floor((x - r) / G); ci <= Math.floor((x + r) / G); ci++) for (let cj = Math.floor((z - r) / G); cj <= Math.floor((z + r) / G); cj++) {
