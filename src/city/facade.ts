@@ -16,10 +16,11 @@ import { cityTextures, bump, lum } from './surface';
 const vec3: any = vec3_;
 
 /** the unit box: x, z in [-0.5, 0.5], y in [0, 1]. With `roof`, two roof slopes and gables over it (attribute
- *  roofF = 1 on those vertices; y = 1 at the eaves, 2 at the ridge, which runs along x). */
+ *  roofF = 1 on those vertices; y = 1 at the eaves, 2 at the ridge, which runs along x), and 0.25 on the walls under
+ *  it (a house's walls: they never slope, whatever its roof height). */
 export function boxGeometry(roof: boolean) {
   const pos: number[] = [], nrm: number[] = [], rf: number[] = [], idx: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], r = 0) => {
+  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], r = roof ? 0.25 : 0) => {
     const o = pos.length / 3; for (const p of [a, b, c, d]) { pos.push(...p); nrm.push(...n); rf.push(r); }
     idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
   };
@@ -85,8 +86,10 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
   mat.positionNode = Fn(() => {
     const g = positionGeometry, rf = attribute('roofF', 'float') as any;
     const sx = iS.x, sy = iS.y, sz = iS.z, rh = iS.w;
-    // (plain boxes: rh is a rise along the box's length, the viaduct's deck and ramps: the far end that much higher)
-    const ly0 = g.y.mul(sy), ly = select(rf.greaterThan(0.5), select(rh.greaterThan(0.01), sy.add(g.y.sub(1).mul(rh)), sy.sub(0.2)), ly0.add(g.z.mul(rh)));
+    // (plain boxes: rh is a rise along the box's length, the viaduct's deck and ramps: the far end that much higher;
+    // a house's walls (roofF 0.25) never slope: there rh is the roof's height)
+    const plain = rf.lessThan(0.1);
+    const ly0 = g.y.mul(sy), ly = select(rf.greaterThan(0.5), select(rh.greaterThan(0.01), sy.add(g.y.sub(1).mul(rh)), sy.sub(0.2)), select(plain, ly0.add(g.z.mul(rh)), ly0));
     const lx = g.x.mul(sx), lz = g.z.mul(sz);
     vLoc.assign(vec3(lx, select(rf.greaterThan(0.5), ly, ly0), lz)); vS.assign(iS); vM.assign(iM);
     // the roof slopes' real normal (their pitch depends on the roof height and the depth)
@@ -94,7 +97,7 @@ export function createFacadeMaterial(o: { low: boolean; lights: any }) {
     const nl: any = select(rf.greaterThan(0.5).and(abs(ng.z).greaterThan(0.1)), normalize(vec3(0, sz.mul(0.5), ng.z.sign().mul(rh.max(0.01)))), ng);
     vNl.assign(nl);
     // a sloping box's top and underside lean with it (for the light; the paint keeps the unsloped normal)
-    const nw: any = select(rf.lessThan(0.5).and(abs(ng.y).greaterThan(0.5)), normalize(vec3(0, ng.y, ng.y.mul(rh).div(sz).negate())), nl);
+    const nw: any = select(plain.and(abs(ng.y).greaterThan(0.5)), normalize(vec3(0, ng.y, ng.y.mul(rh).div(sz).negate())), nl);
     const c = cos(iP.w), s = sin(iP.w);
     vN.assign(vec3(c.mul(nw.x).add(s.mul(nw.z)), nw.y, s.negate().mul(nw.x).add(c.mul(nw.z))));
     return vec3(iP.x.add(c.mul(lx)).add(s.mul(lz)), iP.y.add(ly), iP.z.sub(s.mul(lx)).add(c.mul(lz)));

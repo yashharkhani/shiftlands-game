@@ -290,17 +290,10 @@ export function makeBlocks(L: City, opts: BlockOpts) {
   }
 
   // ---------------------------------------------------------------- the viaduct and its ramps
+  const RQ: Roads = { x: newAxis(), z: newAxis(), cx: 0, cz: 0, ex: 0, ez: 0, cell: Cell.NORMAL };
   interface Ramp { s: number; aL: number; aT: number; aE: number; ac: number; lo: number; hi: number; gAt(a: number): number }
-  /** the ramp up to the viaduct beside a highway stretch (its start `t0`) on side `s`, or null: it starts after the
-   *  avenue crossing at the stretch's cell edge (the one before it for the + side, after it for the - side) and climbs
-   *  away from it (layout.ts RAMP); none where the ground along it is near the water */
-  function rampOf(ns: boolean, line: number, t0: number, s: number): Ramp | null {
-    const A = (Math.floor(t0 / G + 1e-6) + (s > 0 ? 0 : 1)) * G, cA = L.isHwy(Math.round(A / G), ns ? L.PHZ : L.PHX) ? 2 : 1;
-    const aL = A + s * (HW[cA] + SW[cA] + RAMP.GAP), aT = aL + s * RAMP.CLIMB, aE = aT + s * RAMP.FLAT, ac = s * (RAMP.IN + RAMP.OUT) / 2;
-    const gAt = (a: number) => L.height(ns ? line + ac : a, ns ? a : line + ac), hl = (a: number) => L.height(ns ? line : a, ns ? a : line);
-    for (let k = 0; k <= 10; k++) { const a = aL + (aE - aL) * k / 10; if (gAt(a) < WATER + 1.5 || hl(a) < WATER + 1.2) return null; }
-    return { s, aL, aT, aE, ac, lo: Math.min(aL, aE), hi: Math.max(aL, aE), gAt };
-  }
+  /** the ramp up to the viaduct beside a highway stretch (its start `t0`) on side `s`, or null (layout.ts rampOf) */
+  const rampOf = (ns: boolean, line: number, t0: number, s: number): Ramp | null => L.rampOf(ns, line, t0, s);
   /** how far up a ramp is, 0..1, a share t of the way along its climb: steady, eased in at the foot and out at the top */
   const ease = (t: number) => { const e = 0.2, k = 1 / (2 * e * (1 - e)); return t < e ? t * t * k : t > 1 - e ? 1 - (1 - t) * (1 - t) * k : (t - e / 2) / (1 - e); };
   /** the parts of [a, b] outside the gaps */
@@ -359,8 +352,12 @@ export function makeBlocks(L: City, opts: BlockOpts) {
         box(2, mx, (ya + yb) / 2 - 0.8, mz, W, 0.8, q1 - q0 + 0.04, K.RAMP, 0x8c8a86, 0, yaw, 0, yb - ya);
         floor(ns, line, r.s > 0 ? 10.5 : -RAMP.OUT - 0.05, r.s > 0 ? RAMP.OUT + 0.05 : -10.5, q0, q1, ya, yb);
         // (the walls cut exactly where the opening and the angled end begin, not at the pieces' ends)
-        for (const [w, gap] of [[RAMP.OUT - 0.12, [Math.min(tz, r.aE), Math.max(tz, r.aE)]], [RAMP.IN + 0.12, [o0, o1]]] as const) {
+        // (none at the foot: open there, to be driven onto at an angle; the inner one, on the highway's side, where the
+        // traffic swerves in from, starts higher up, once the slab is 2 m off the ground)
+        const low = (u: number, h: number) => yAt(u) - r.gAt(u) < h;
+        for (const [w, gap, h] of [[RAMP.OUT - 0.12, [Math.min(tz, r.aE), Math.max(tz, r.aE)], 1.0], [RAMP.IN + 0.12, [o0, o1], 2.0]] as const) {
           for (const [u0, u1] of outside(q0, q1, [gap as unknown as number[]])) {
+            if (low(u0, h) || low(u1, h)) continue;
             const ua = yAt(u0), ub = yAt(u1), [wx, wz] = at(r.s * w, (u0 + u1) / 2), wl = (u1 - u0) / 2;
             box(3, wx, (ua + ub) / 2, wz, 0.24, 0.9, u1 - u0 + 0.04, K.PLAIN, 0xa09c96, 0, yaw, 0, ub - ua);
             solidBoxB(wx, wz, ns ? 0.12 : wl, ns ? wl : 0.12, Math.min(ua, ub) + 0.25, Math.max(ua, ub) + 0.9);
@@ -380,6 +377,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
       }
       for (let a = Math.ceil(lo / 14) * 14 + 7; a < hi; a += 14) {
         const [px, pz] = at(r.ac, a), g = L.height(px, pz), y = yAt(a) - 0.8; if (y - g < 2.4 || g < WATER + 0.5) continue;
+        { const Q = L.roads(px, pz, RQ), B = ns ? Q.z : Q.x; if ((ns ? Q.ez : Q.ex) && Math.abs(B.d) < HW[ns ? Q.cz : Q.cx] + SW[ns ? Q.cz : Q.cx] + 1) continue; } // (a side street's mouth)
         box(1, px, g, pz, 1.1, y - g, 1.1, K.PILLAR, 0xb0aca4, rnd()); solidBox(px, pz, 0.55, 0.55, y);
       }
     }
@@ -417,6 +415,7 @@ export function makeBlocks(L: City, opts: BlockOpts) {
         const a = n * 16 + 8; if (a > a1 - 5) break;
         if (Math.abs(((a - LAMP_SP / 2) % LAMP_SP + LAMP_SP) % LAMP_SP) < 5 || rnd() < 0.15) continue;
         if (ns && dir > 0 && Math.abs(a - shopZ) < 10) continue;
+        if (rp && a > rp.lo - 6 && a < rp.hi + 6) continue;
         const [px, pz] = at(hw + SW[cls] * 0.6, a);
         if (palmy && cls > 0) tree(3, px, pz, 0.85 + rnd() * 0.35, 2); else tree(3, px, pz, 0.75 + rnd() * 0.3);
       }
@@ -460,6 +459,10 @@ export function makeBlocks(L: City, opts: BlockOpts) {
     for (const [end, cc] of [[t0, c0], [t1, c1]] as const) {
       if (cls === 0 || cc === 0) continue;
       const a = end === t0 ? t0 + HW[c0] + 1 : t1 - HW[c1] - 1;
+      // (none on the corner where a ramp up to the viaduct starts, this road's or the crossing highway's: it would stand
+      // in the ramp's mouth)
+      if (rp && a > rp.lo - 12 && a < rp.hi + 12) continue;
+      if (cc === 2) { const u = line + dir * (hw + 1), rc = L.rampOf(!ns, end, u, Math.sign(a - end)); if (rc && u > rc.lo - 12 && u < rc.hi + 12) continue; }
       const [px, pz] = at(hw + 1, a), y = L.height(px, pz); if (y < WATER + 0.5) continue;
       box(3, px, y, pz, 0.26, 6, 0.26, K.POLE, 0x2a2c30);
       // (it shows the junction's cycle to the traffic on this road: facade.ts reads which road and the offset from `lit`)

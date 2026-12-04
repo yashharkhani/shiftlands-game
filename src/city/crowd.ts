@@ -71,6 +71,11 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
   /** does the road along z (ns) or x at `line` exist at `along` */
   const roadAt = (ns: boolean, line: number, along: number) => (ns ? L.roads(line + 0.01, along, RS).ex : L.roads(along, line + 0.01, RS).ez) > 0;
   const lat = (p: Person) => HW[p.cls] + p.lane;
+  /** a viaduct ramp covers the pavement on `side` of the highway at `line` somewhere between a0 and a1 along it */
+  const rampOn = (ns: boolean, line: number, side: number, a0: number, a1: number) => {
+    for (const a of [a0, a1]) { const r = L.rampOf(ns, line, a, side); if (r && Math.max(a0, a1) > r.lo - 3 && Math.min(a0, a1) < r.hi + 3) return true; }
+    return false;
+  };
   const along = (p: Person) => (p.ns ? p.z : p.x);
   function aim(p: Person, a: number, latSide = p.side) {
     const l = p.line + latSide * lat(p);
@@ -79,6 +84,8 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
   /** head for the corner before the next junction (from `from` along the road) */
   function toCorner(p: Person, from = along(p)) {
     p.jl = nextLine(from, p.dir, p.ns); p.jc = lineCls(p.jl, p.ns); p.cross = 0;
+    // (a ramp up to the viaduct over the pavement ahead: back the other way)
+    if (p.cls === 2 && rampOn(p.ns, p.line, p.side, from, p.jl)) { p.dir = -p.dir; p.jl = nextLine(from, p.dir, p.ns); p.jc = lineCls(p.jl, p.ns); }
     aim(p, p.jl - p.dir * (HW[p.jc] + p.lane));
   }
   /** at a corner: turn, cross the road ahead, cross this road, or go back */
@@ -94,7 +101,9 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
       if (ahead) toCorner(p, zl + p.dir); else { p.dir = -p.dir; toCorner(p); }
       return;
     }
-    const wT = 0.35, wC = ahead && cc < 2 ? (fleeing ? 0.4 : 0.3) : 0, wM = !crossedHere && cm < 2 ? 0.2 : 0, wB = fleeing ? 0 : 0.15;
+    // (not round the corner onto a highway's pavement that a ramp covers)
+    const acr = p.ns ? p.x : p.z, turnOK = cc < 2 || !rampOn(!p.ns, zl, -p.dir, acr, acr + p.side * 60);
+    const wT = turnOK ? 0.35 : 0, wC = ahead && cc < 2 ? (fleeing ? 0.4 : 0.3) : 0, wM = !crossedHere && cm < 2 ? 0.2 : 0, wB = fleeing ? 0 : 0.15;
     let r = Math.random() * (wT + wC + wM + wB);
     if ((r -= wT) < 0) { // turn the corner: onto the road ahead, along this block
       const ns = !p.ns, side = -p.dir, dir = p.side;
@@ -166,6 +175,7 @@ export function createCrowd(group: THREE.Group, L: City, o: CrowdOpts): Crowd & 
     if (Math.abs(a - B.line) < HW[cc] + SW[cc] + 0.6) return null; // not in a junction
     if (!roadAt(ns, line, a)) return null;
     const side = Math.random() < 0.5 ? 1 : -1, lane = 1.35 + Math.random() * 0.55, l = line + side * (HW[cls] + lane);
+    if (cls === 2 && rampOn(ns, line, side, a, a)) return null;
     const x = ns ? l : a, z = ns ? a : l;
     if (L.height(x, z) < WATER + 0.6 || Math.random() > busy(x, z) / Math.max(0.05, w0)) return null;
     const p = people.find(q => !q.on); if (!p) return null;

@@ -161,6 +161,7 @@ export class Sim {
 
     // ---------------- translate
     const cp = Math.cos(this.pitch * fly);
+    const ox = this.pos.x, oz = this.pos.z;
     this.pos.x += (Math.sin(this.yaw) * this.speed * cp + this.slip.x) * dt; this.pos.z += (Math.cos(this.yaw) * this.speed * cp + this.slip.y) * dt;
     const g2 = this.surfAt(this.pos.x, this.pos.z);
 
@@ -180,7 +181,16 @@ export class Sim {
       // ballistic: follows the surface, leaves it over crests, lands with a thump (or a splash)
       const yPred = this.pos.y + this.vy * dt - 0.5 * G * dt * dt;
       if (yPred <= g2 + 0.01) {
-        const vGround = (g2 - ground) / dt;
+        let vGround = (g2 - ground) / dt;
+        // a step up (the edge of a ramp's slab, the deck's kerb) is not a slope: the surface rose more over this frame than
+        // the slope behind or ahead accounts for. Climb it with the slope ahead's rise only, not the step's (which would
+        // throw the car into the air: 0.3 m in a frame is 18 m/s upward)
+        const dx = this.pos.x - ox, dz = this.pos.z - oz, dl = Math.hypot(dx, dz);
+        if (vGround > 0 && dl > 0.02) {
+          const ux = dx / dl, uz = dz / dl;
+          const back = ground - this.surfAt(ox - ux, oz - uz), fwd = this.surfAt(this.pos.x + ux, this.pos.z + uz) - g2;
+          if (g2 - ground > Math.max(back, fwd, 0) * dl + 0.06) vGround = Math.max(0, fwd) * dl / dt;
+        }
         if (!this.grounded) { this.touch = Math.abs(this.vy - vGround); this.justLanded = true; this.landed = Math.min(1, this.touch / 9); }
         this.pos.y = g2; this.vy = vGround; this.grounded = true;
       } else { this.pos.y = yPred; this.vy -= G * dt; this.vy = Math.max(this.vy, this.pos.y - g2 > 30 ? -60 : -30); this.grounded = false; }

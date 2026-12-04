@@ -686,6 +686,23 @@ Each stage is tested in the game, pushed, and checked on the live site before th
   or `clear` pins it (the crash suite pins clear). Frame time: under a millisecond (34 and 38 fps clear, 35 and 38
   rain, in turn).
 
+## Round 18: houses, bigger viaduct ramps (2026-12-02)
+- **Houses leaned** (since Round 16): the sloping-box shear for the viaduct's deck and ramps (`facade.ts`) read the box's
+  4th size as a rise along its length, but on a house that is its roof's height, so every house's walls were sheared by
+  it. The house geometry now marks its walls (roofF 0.25) and only plain boxes slope.
+- **The ramps up to the viaduct are bigger** (`layout.ts` RAMP, now `L.rampOf`, shared by the city and the crowd): 6.8 m
+  wide instead of 3.8 (over the outer lane and the pavement), a 210 m climb instead of 170, and a 46 m level run onto the
+  deck instead of 32 (the angled wall leading onto it is shallower). No walls at the foot, where the slab is low, so it can
+  be driven onto at an angle (the inner wall, on the highway's side, starts once the slab is 2 m up, the outer one at
+  1 m). No trees on the pavement it covers, no traffic light on the corner before its foot, no pillars in a side
+  street's mouth; nobody walks that pavement (people turn back or take another way).
+- **Steps no longer launch the car** (`sim.ts`): the vertical speed on the ground was the surface's rise over the frame,
+  so a 0.27 m slab edge crossed in one frame threw the car up at 16 m/s (7 m into the air). Now a rise more than the
+  slope behind and ahead accounts for is a step: climbed, without the upward speed.
+- Checked: up the ramp at 120 to 300 km/h, straight in, merging from the highway's lane and swerving in late at the
+  junction: on the deck every time, no knocks (before: merging at 180 km/h hit the inner wall's end and wrecked). The -
+  side, down from the deck, an E-W highway: clean. People inside a ramp's low part over a minute beside one: 0.
+
 ## Known weak spots
 - City (round 9): no traffic yet (people since round 13: eight looks fitted to their photos, round 14; they walk through each other and through benches; long straight hair beside a face is a flat sheet seen from a three-quarter view; necks inside hoods and collars smear a little under the jaw); the viaduct is the only road above the ground (round 16: drivable, ramps every 600 m; police and people stay below),
   and highways cross streets at junctions underneath it. Buildings are boxes (no balconies or setbacks below the crown); trees are simple round

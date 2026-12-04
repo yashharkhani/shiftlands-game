@@ -22,10 +22,11 @@ export const G = 600;
 export const HW = [6, 10, 14], SW = [3.5, 4.5, 4];
 export const LAMP_SP = 32;
 /** The viaduct's ramps (blocks.ts builds them, the ground leaves out the lamp light where they stand). After every
- *  avenue crossing a highway (its pavement and GAP more), one ramp on each side of the highway climbs the outer lane to
- *  the deck: on the + side going +, on the - side going -. It climbs over CLIMB metres and runs level with the deck for
- *  FLAT more, open to it; across, it lies from IN to OUT metres from the line. */
-export const RAMP = { GAP: 3, CLIMB: 170, FLAT: 32, IN: 10.6, OUT: 14.4 } as const;
+ *  avenue crossing a highway (its pavement and GAP more), one ramp on each side of the highway climbs the outer lane and
+ *  the pavement to the deck: on the + side going +, on the - side going -. It climbs over CLIMB metres and runs level
+ *  with the deck for FLAT more, open to it; across, it lies from IN to OUT metres from the line (two cars wide, so it
+ *  can be taken at speed; nobody walks that pavement beside it). */
+export const RAMP = { GAP: 3, CLIMB: 210, FLAT: 46, IN: 10.6, OUT: 17.4 } as const;
 /** The signals where two big roads (avenues, highways) cross: one cycle of T seconds, offset per junction: green along
  *  the N-S road for G seconds, amber for A, then green along the E-W road, amber. The poles (facade.ts) and the traffic
  *  (traffic.ts) read the same clock (TSL's time), so a car stops at the red a player sees. */
@@ -161,6 +162,18 @@ export function makeCity(seed: number) {
   function deckTop(ns: boolean, line: number, a: number) {
     let m = -1e9; for (let s = -75; s <= 75; s += 25) m = Math.max(m, ns ? height(line, a + s) : height(a + s, line));
     return m + 12;
+  }
+
+  /** The viaduct's ramp beside the highway line `line` (`ns`: the N-S line x = line) on side `s` (+1 / -1) in the cell
+   *  that holds `a` along it, or null (none where the ground along it is near the water). It starts after the avenue
+   *  crossing at the cell's edge (the one before it for the + side, after it for the - side) and climbs away from it:
+   *  from aL to aT, level to aE; lo..hi is its extent along, ac the middle of it across (from the line). */
+  function rampOf(ns: boolean, line: number, a: number, s: number) {
+    const A = (Math.floor(a / G + 1e-6) + (s > 0 ? 0 : 1)) * G, cA = isHwy(Math.round(A / G), ns ? PHZ : PHX) ? 2 : 1;
+    const aL = A + s * (HW[cA] + SW[cA] + RAMP.GAP), aT = aL + s * RAMP.CLIMB, aE = aT + s * RAMP.FLAT, ac = s * (RAMP.IN + RAMP.OUT) / 2;
+    const gAt = (u: number) => height(ns ? line + ac : u, ns ? u : line + ac), hl = (u: number) => height(ns ? line : u, ns ? u : line);
+    for (let k = 0; k <= 10; k++) { const u = aL + (aE - aL) * k / 10; if (gAt(u) < WATER + 1.5 || hl(u) < WATER + 1.2) return null; }
+    return { s, aL, aT, aE, ac, lo: Math.min(aL, aE), hi: Math.max(aL, aE), gAt };
   }
 
   /** A respray shop in a cell, or null: about a third of the ordinary and big cells have one, in their south-west block
@@ -321,7 +334,7 @@ export function makeCity(seed: number) {
   return {
     seed, P, salts: { SX, SZ, SCELL, SBLK, SMET, SLOT, SNAME }, PHX, PHZ,
     // CPU
-    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, shopAt, jumpAt, tokenAt, density, core, nearestRoad, blockHash,
+    fC, fA, fI, hills, nOf, isHwy, axis, clsOf, cellType, modeOf, airLeft, exists, roads, height, deckTop, rampOf, shopAt, jumpAt, tokenAt, density, core, nearestRoad, blockHash,
     // GPU
     gC, gA, gI, gAxis, gCls, gHeight, gDensity, gHwy, gBlock,
   };
